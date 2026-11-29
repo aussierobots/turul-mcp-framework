@@ -15,8 +15,8 @@ Versions:
 
 ### Added
 
-- **Licence files.** `LICENSE-MIT` and `LICENSE-APACHE` are at the repository root, matching the
-  `MIT OR Apache-2.0` the manifests already declare, so GitHub now detects the licence. Each
+- **Licence files.** Adds the MIT and Apache-2.0 licence files declared in Cargo:
+  `LICENSE-MIT` and `LICENSE-APACHE` at the repository root. Each
   published crate links them, so its next release carries both files in the crate archive. The
   README's licence section had pointed at files that did not exist; it now links them.
 
