@@ -6,8 +6,8 @@ This directory contains Architecture Decision Records (ADRs) that document impor
 
 Each ADR follows the standard format:
 - **Status**: current state. The vocabulary actually in use in the table below,
-  with counts as of 2026-11-14:
-  - **Accepted** (34) — decided and implemented.
+  with counts as of 2026-11-29:
+  - **Accepted** (39) — decided and implemented.
   - **Mandatory** (5) — ADRs 001–005, the always-on architectural rules. Stronger
     than Accepted: these are not per-slice decisions but standing constraints.
   - **Proposed** (1 in use: ADR-035) — decided in principle, but an alternative path
@@ -71,6 +71,7 @@ Each ADR follows the standard format:
 | [038](./038-server-cards-experimental.md) | Server Cards (experimental): `turul-mcp-ext-server-card` and `with_server_card` | Accepted | 2026-11-17 | Serves `GET <mcp_path>/server-card` with the spec's CORS, caching and `ETag`; card fields shared with `server/discover` are copied from it, and a contradiction fails `build()`; a route's own CORS headers survive the transport's |
 | [039](./039-oauth-client-credentials.md) | OAuth Client Credentials on the client (`oauth-client-credentials`) | Accepted | 2026-11-18 | The HTTP transport gets machine-to-machine tokens itself: 401 → PRM → AS metadata → `client_credentials` with a secret or `private_key_jwt`; credentials are bound to one issuer; cached, refreshed, one retry on 401 |
 | [040](./040-client-wasm32.md) | `turul-mcp-client` on wasm32 — 2026-07-28 HTTP under wasm-bindgen | Accepted | 2026-11-20 | Target-selected, no feature: one runtime module (`rt`), `async_trait(?Send)` on wasm32, per-request fetch timeout; native dependency features unchanged; tested under Node and headless Firefox |
+| [041](./041-stateless-lane-never-touches-session-storage.md) | The 2026-07-28 build never touches session storage | Accepted | 2026-11-29 | No session storage operation from any entry point; SSE response streams stay; request state lives with the context; listen streams are registered atomically and removed with their last connection |
 
 ## Tasks Architecture ADRs
 

@@ -1689,6 +1689,9 @@ impl McpServerBuilder {
     }
 
     /// Configures session storage backend (defaults to InMemory if not specified).
+    ///
+    /// Sessions exist on 2025-11-25 only. The 2026-07-28 server is stateless and
+    /// does not use the backend; `build()` logs a warning when one is given.
     pub fn with_session_storage(
         mut self,
         storage: Arc<turul_mcp_session_storage::BoxedSessionStorage>,
@@ -2309,6 +2312,14 @@ impl McpServerBuilder {
             }
             None => None,
         };
+
+        #[cfg(feature = "protocol-2026-07-28")]
+        if self.session_storage.is_some() {
+            tracing::warn!(
+                "session storage is configured, but the 2026-07-28 server is stateless \
+                 and does not use it"
+            );
+        }
 
         // Create server
         Ok(McpServer::new(

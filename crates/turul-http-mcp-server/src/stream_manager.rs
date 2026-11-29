@@ -1,11 +1,10 @@
-//! Enhanced Stream Manager with MCP 2025-11-25 Resumability
+//! SSE stream management: the registry of open response streams, their
+//! subscriptions, and event delivery.
 //!
-//! This module provides proper SSE stream management with:
-//! - Event IDs for resumability
-//! - Last-Event-ID header support
-//! - Per-session event targeting (not broadcast to all)
-//! - Event persistence and replay
-//! - Proper HTTP status codes and headers
+//! - 2026-07-28: events go to live streams only. Nothing is stored or replayed,
+//!   and a stream's subscription ends with its connection.
+//! - 2025-11-25: events are stored per session, and a `GET` stream can resume
+//!   with `Last-Event-ID`.
 
 use bytes::Bytes;
 use futures::{Stream, StreamExt};
@@ -28,9 +27,9 @@ pub type SessionConnections = HashMap<ConnectionId, mpsc::Sender<SseEvent>>;
 /// Shared map from session identifier to that session's open SSE connections.
 pub type ConnectionsMap = Arc<RwLock<HashMap<String, SessionConnections>>>;
 
-/// Enhanced stream manager with resumability support (MCP spec compliant)
+/// Delivers server-sent events to the open response streams.
 pub struct StreamManager {
-    /// Session storage backend for persistence
+    /// Session storage backend; the 2026-07-28 delivery path never calls it
     storage: Arc<turul_mcp_session_storage::BoxedSessionStorage>,
     /// Per-session connections for real-time events (MCP compliant - no broadcasting)
     connections: ConnectionsMap,
@@ -40,6 +39,9 @@ pub struct StreamManager {
     config: StreamConfig,
     /// Unique instance ID for debugging
     instance_id: String,
+    /// The last event id assigned; ids are per instance and never stored.
+    #[cfg(feature = "protocol-2026-07-28")]
+    last_event_id: std::sync::atomic::AtomicU64,
 }
 
 /// Configuration for stream management
@@ -150,6 +152,8 @@ impl StreamManager {
             subscriptions: Arc::new(RwLock::new(HashMap::new())),
             config,
             instance_id,
+            #[cfg(feature = "protocol-2026-07-28")]
+            last_event_id: Default::default(),
         }
     }
 
@@ -345,6 +349,9 @@ impl StreamManager {
     }
 
     /// Register a streaming connection to receive events for a session (public API for POST streaming)
+    ///
+    /// On 2025-11-25 the session must exist in storage. On 2026-07-28
+    /// `session_id` names one request's stream and registration always succeeds.
     pub async fn register_streaming_connection(
         &self,
         session_id: &str,
@@ -352,6 +359,7 @@ impl StreamManager {
         sender: mpsc::Sender<SseEvent>,
     ) -> Result<(), StreamError> {
         // Verify session exists first
+        #[cfg(feature = "protocol-2025-11-25")]
         if self
             .storage
             .get_session(session_id)
@@ -365,6 +373,31 @@ impl StreamManager {
         self.register_connection(session_id, connection_id, sender)
             .await;
         Ok(())
+    }
+
+    /// Registers a `subscriptions/listen` stream: its connection and what it
+    /// asked for, written together. Both locks are taken before either write, so
+    /// a cancelled caller leaves nothing, and no subscription ever exists without
+    /// a connection through which it can be found and removed.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) async fn register_listen_stream(
+        &self,
+        session_id: &str,
+        connection_id: ConnectionId,
+        sender: mpsc::Sender<SseEvent>,
+        notification_types: Vec<String>,
+    ) {
+        // Same lock order as `close_session_connections`.
+        let mut connections = self.connections.write().await;
+        let mut subscriptions = self.subscriptions.write().await;
+        connections
+            .entry(session_id.to_string())
+            .or_default()
+            .insert(connection_id, sender);
+        subscriptions
+            .entry(session_id.to_string())
+            .or_default()
+            .extend(notification_types);
     }
 
     /// Remove a connection when it's closed
@@ -399,6 +432,19 @@ impl StreamManager {
             "🔍 AFTER unregister: HashMap has {} sessions",
             connections.len()
         );
+        drop(connections);
+        self.forget_if_disconnected(session_id).await;
+    }
+
+    /// On 2026-07-28 a subscription ends with the last connection of its stream.
+    /// 2025-11-25 keeps it: the session outlives its connections.
+    async fn forget_if_disconnected(&self, session_id: &str) {
+        #[cfg(feature = "protocol-2026-07-28")]
+        if !self.connections.read().await.contains_key(session_id) {
+            self.clear_subscriptions(session_id).await;
+        }
+        #[cfg(feature = "protocol-2025-11-25")]
+        let _ = session_id;
     }
 
     /// Close all SSE connections for a session (useful for session termination)
@@ -532,12 +578,22 @@ impl StreamManager {
         // Create the event
         let event = SseEvent::new(event_type.clone(), data);
 
-        // Store event for resumability (always store for compliant clients)
-        let stored_event = self
+        // 2025-11-25 stores it first, for resumption.
+        #[cfg(feature = "protocol-2025-11-25")]
+        let event = self
             .storage
             .store_event(session_id, event)
             .await
             .map_err(|e| StreamError::StorageError(e.to_string()))?;
+        // 2026-07-28 has no resumption: number it and deliver it.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let event = SseEvent {
+            id: self
+                .last_event_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1,
+            ..event
+        };
 
         // Collect connection candidates under read lock, then drop lock before sending.
         // Dead connections are removed immediately on discovery; delivery falls back to
@@ -568,11 +624,11 @@ impl StreamManager {
             if sender.is_closed() {
                 continue; // Already marked dead
             }
-            match sender.try_send(stored_event.clone()) {
+            match sender.try_send(event.clone()) {
                 Ok(()) => {
                     debug!(
                         "Sent to connection: session={}, connection={}, event_id={}, type={}",
-                        session_id, conn_id, stored_event.id, stored_event.event_type
+                        session_id, conn_id, event.id, event.event_type
                     );
                     delivered = true;
                     break;
@@ -608,19 +664,63 @@ impl StreamManager {
                     connections.remove(session_id);
                 }
             }
+            drop(connections);
+            self.forget_if_disconnected(session_id).await;
         }
 
         if !delivered {
             debug!(
-                "No live connection for session {} — event {} stored for reconnect replay",
-                session_id, stored_event.id
+                "No live connection took event {} for session {}",
+                event.id, session_id
             );
         }
 
-        Ok(stored_event.id)
+        Ok(event.id)
+    }
+
+    /// Delivers a change notification to every open `subscriptions/listen`
+    /// stream that asked for `event_type`.
+    ///
+    /// Returns the streams that failed. Having no subscriber, a disconnected
+    /// subscriber (which is removed) and a subscriber with a full buffer (which
+    /// loses this event) are not failures.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub async fn broadcast_to_all_sessions(
+        &self,
+        event_type: String,
+        data: Value,
+    ) -> Result<Vec<String>, StreamError> {
+        let asked: Vec<String> = self
+            .subscriptions
+            .read()
+            .await
+            .iter()
+            .filter(|(_, types)| types.contains(&event_type))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let subscribers: Vec<String> = {
+            let connections = self.connections.read().await;
+            asked
+                .into_iter()
+                .filter(|id| connections.contains_key(id))
+                .collect()
+        };
+
+        let mut failed = Vec::new();
+        for id in subscribers {
+            if let Err(e) = self
+                .broadcast_to_session(&id, event_type.clone(), data.clone())
+                .await
+            {
+                error!("Failed to broadcast to stream {}: {}", id, e);
+                failed.push(id);
+            }
+        }
+        Ok(failed)
     }
 
     /// Broadcast to all sessions (for server-wide notifications)
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn broadcast_to_all_sessions(
         &self,
         event_type: String,
@@ -660,6 +760,7 @@ impl StreamManager {
         );
 
         // Clean up closed connections
+        let mut disconnected = Vec::new();
         connections.retain(|session_id, session_connections| {
             let initial_count = session_connections.len();
 
@@ -680,8 +781,17 @@ impl StreamManager {
             total_cleaned += cleaned_count;
 
             // Keep session if it has active connections
-            !session_connections.is_empty()
+            if session_connections.is_empty() {
+                disconnected.push(session_id.clone());
+                false
+            } else {
+                true
+            }
         });
+        drop(connections);
+        for session_id in disconnected {
+            self.forget_if_disconnected(&session_id).await;
+        }
 
         if total_cleaned > 0 {
             debug!("Cleaned up {} inactive connections", total_cleaned);
@@ -868,6 +978,7 @@ impl StreamManager {
     }
 
     /// Subscribe a session to specific notification types
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn subscribe_to_notifications(
         &self,
         session_id: &str,
@@ -894,6 +1005,7 @@ impl StreamManager {
     }
 
     /// Unsubscribe a session from specific notification types
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn unsubscribe_from_notifications(
         &self,
         session_id: &str,
@@ -944,16 +1056,42 @@ impl StreamManager {
         }
     }
 
+    /// Holds the connection registry, so a test can stall registration.
+    #[cfg(all(test, feature = "protocol-2026-07-28"))]
+    pub(crate) async fn hold_connections(&self) -> impl Drop + '_ {
+        self.connections.write().await
+    }
+
+    /// Sessions with a connection, and sessions with a subscription.
+    #[cfg(all(test, feature = "protocol-2026-07-28"))]
+    pub(crate) async fn registry_sizes(&self) -> (usize, usize) {
+        (
+            self.connections.read().await.len(),
+            self.subscription_count().await,
+        )
+    }
+
+    #[cfg(all(test, feature = "protocol-2026-07-28"))]
+    pub(crate) async fn subscription_count(&self) -> usize {
+        self.subscriptions.read().await.len()
+    }
+
     /// Get the stream configuration (for testing and debugging)
     pub fn get_config(&self) -> &StreamConfig {
         &self.config
     }
 
-    /// Get statistics about active streams
+    /// Get statistics about active streams. On 2026-07-28 no session or event is
+    /// stored, so both totals are 0.
     pub async fn get_stats(&self) -> StreamStats {
         let connections = self.connections.read().await;
-        let session_count = self.storage.session_count().await.unwrap_or(0);
-        let event_count = self.storage.event_count().await.unwrap_or(0);
+        #[cfg(feature = "protocol-2025-11-25")]
+        let (session_count, event_count) = (
+            self.storage.session_count().await.unwrap_or(0),
+            self.storage.event_count().await.unwrap_or(0),
+        );
+        #[cfg(feature = "protocol-2026-07-28")]
+        let (session_count, event_count) = (0, 0);
 
         // Count total active connections
         let total_connections: usize = connections
@@ -1003,6 +1141,22 @@ mod tests {
     use turul_mcp_protocol::ServerCapabilities;
     use turul_mcp_session_storage::{InMemorySessionStorage, SessionStorage};
 
+    #[cfg(feature = "protocol-2025-11-25")]
+    #[tokio::test]
+    async fn a_session_is_subscribed_to_what_it_has_not_unsubscribed() {
+        let manager = StreamManager::new(Arc::new(InMemorySessionStorage::new()));
+        let kept = "notifications/tools/list_changed".to_string();
+        let dropped = "notifications/prompts/list_changed".to_string();
+        manager
+            .subscribe_to_notifications("s", vec![kept.clone(), dropped.clone()])
+            .await;
+        manager
+            .unsubscribe_from_notifications("s", vec![dropped.clone()])
+            .await;
+        assert!(manager.is_subscribed("s", &kept).await);
+        assert!(!manager.is_subscribed("s", &dropped).await);
+    }
+
     #[tokio::test]
     async fn test_stream_manager_creation() {
         let storage = Arc::new(InMemorySessionStorage::new());
@@ -1013,6 +1167,7 @@ mod tests {
         assert_eq!(stats.total_sessions, 0);
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     #[tokio::test]
     async fn test_broadcast_to_session() {
         let storage = Arc::new(InMemorySessionStorage::new());
@@ -1044,6 +1199,7 @@ mod tests {
     }
 
     /// Fresh GET SSE (no Last-Event-ID): no replay — live events only.
+    #[cfg(feature = "protocol-2025-11-25")]
     #[tokio::test]
     async fn test_fresh_sse_no_replay() {
         let storage = Arc::new(InMemorySessionStorage::new());
@@ -1071,6 +1227,7 @@ mod tests {
     }
 
     /// Verify: resume with Last-Event-ID only gets events AFTER that ID.
+    #[cfg(feature = "protocol-2025-11-25")]
     #[tokio::test]
     async fn test_resume_with_last_event_id_gets_only_newer_events() {
         let storage = Arc::new(InMemorySessionStorage::new());
@@ -1246,5 +1403,165 @@ mod tests {
             manager.has_connections(&session_id).await,
             "has_connections must return true when at least one sender is open"
         );
+    }
+
+    // ---- 2026-07-28: live delivery only, and subscriptions end with their stream ----
+
+    #[cfg(feature = "protocol-2026-07-28")]
+    mod stateless {
+        use super::*;
+
+        const CHANGE: &str = "notifications/tools/list_changed";
+
+        fn manager() -> (Arc<InMemorySessionStorage>, StreamManager) {
+            let storage = Arc::new(InMemorySessionStorage::new());
+            (storage.clone(), StreamManager::new(storage))
+        }
+
+        async fn subscriber(
+            manager: &StreamManager,
+            id: &str,
+            capacity: usize,
+        ) -> mpsc::Receiver<SseEvent> {
+            let (sender, receiver) = mpsc::channel(capacity);
+            manager
+                .register_listen_stream(id, format!("{id}-conn"), sender, vec![CHANGE.to_string()])
+                .await;
+            receiver
+        }
+
+        async fn broadcast(manager: &StreamManager) -> Vec<String> {
+            manager
+                .broadcast_to_all_sessions(CHANGE.to_string(), serde_json::json!({}))
+                .await
+                .expect("broadcast")
+        }
+
+        #[tokio::test]
+        async fn events_are_numbered_and_not_stored() {
+            let (storage, manager) = manager();
+            let mut receiver = subscriber(&manager, "a", 4).await;
+            let first = manager
+                .broadcast_to_session("a", CHANGE.to_string(), serde_json::json!({}))
+                .await
+                .unwrap();
+            broadcast(&manager).await;
+            let one = receiver.try_recv().unwrap();
+            let two = receiver.try_recv().unwrap();
+            assert_eq!(one.id, first);
+            assert!(first > 0 && two.id > one.id, "{} {}", one.id, two.id);
+            assert_eq!(storage.event_count().await.unwrap(), 0);
+        }
+
+        /// Ids are unique across concurrent producers. Their order on the wire is
+        /// not a contract: there is no resumption to order them for.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn concurrent_producers_get_unique_event_ids() {
+            let (_, manager) = manager();
+            let manager = Arc::new(manager);
+            let mut receiver = subscriber(&manager, "a", 512).await;
+            let producers: Vec<_> = (0..8)
+                .map(|_| {
+                    let manager = Arc::clone(&manager);
+                    tokio::spawn(async move {
+                        for _ in 0..50 {
+                            broadcast(&manager).await;
+                        }
+                    })
+                })
+                .collect();
+            for producer in producers {
+                producer.await.unwrap();
+            }
+            let mut ids = HashSet::new();
+            while let Ok(event) = receiver.try_recv() {
+                assert!(ids.insert(event.id), "id {} repeated", event.id);
+            }
+            assert_eq!(ids.len(), 400);
+        }
+
+        #[tokio::test]
+        async fn an_event_without_a_stream_is_dropped() {
+            let (storage, manager) = manager();
+            manager
+                .broadcast_to_session("nobody", CHANGE.to_string(), serde_json::json!({}))
+                .await
+                .expect("dropping is not an error");
+            assert_eq!(storage.event_count().await.unwrap(), 0);
+            assert_eq!(manager.registry_sizes().await, (0, 0));
+        }
+
+        #[tokio::test]
+        async fn broadcasts_go_to_subscribers_of_the_type() {
+            let (_, manager) = manager();
+            let mut wanted = subscriber(&manager, "wanted", 4).await;
+            let (sender, mut other_type) = mpsc::channel(4);
+            manager
+                .register_listen_stream(
+                    "other",
+                    "o".to_string(),
+                    sender,
+                    vec!["notifications/prompts/list_changed".to_string()],
+                )
+                .await;
+            // A request's own response stream: connected, never subscribed.
+            let (sender, mut request_stream) = mpsc::channel(4);
+            manager
+                .register_streaming_connection("request", "r".to_string(), sender)
+                .await
+                .unwrap();
+
+            assert!(broadcast(&manager).await.is_empty());
+            assert!(wanted.try_recv().is_ok());
+            assert!(other_type.try_recv().is_err());
+            assert!(request_stream.try_recv().is_err());
+        }
+
+        #[tokio::test]
+        async fn unregistering_the_last_connection_removes_the_subscription() {
+            let (_, manager) = manager();
+            let _first = subscriber(&manager, "a", 1).await;
+            let (sender, _second) = mpsc::channel(1);
+            manager
+                .register_streaming_connection("a", "second".to_string(), sender)
+                .await
+                .unwrap();
+
+            manager
+                .unregister_connection("a", &"a-conn".to_string())
+                .await;
+            assert_eq!(manager.registry_sizes().await, (1, 1), "one remains");
+            manager
+                .unregister_connection("a", &"second".to_string())
+                .await;
+            assert_eq!(manager.registry_sizes().await, (0, 0));
+        }
+
+        #[tokio::test]
+        async fn pruning_a_closed_sender_removes_the_subscription() {
+            let (_, manager) = manager();
+            drop(subscriber(&manager, "a", 1).await);
+            assert!(broadcast(&manager).await.is_empty(), "not a failure");
+            assert_eq!(manager.registry_sizes().await, (0, 0));
+        }
+
+        #[tokio::test]
+        async fn connection_cleanup_removes_the_subscription() {
+            let (_, manager) = manager();
+            drop(subscriber(&manager, "a", 1).await);
+            assert_eq!(manager.cleanup_connections().await, 1);
+            assert_eq!(manager.registry_sizes().await, (0, 0));
+        }
+
+        #[tokio::test]
+        async fn a_full_subscriber_loses_the_event_and_stays() {
+            let (_, manager) = manager();
+            let mut receiver = subscriber(&manager, "a", 1).await;
+            assert!(broadcast(&manager).await.is_empty());
+            assert!(broadcast(&manager).await.is_empty());
+            assert!(receiver.try_recv().is_ok());
+            assert!(receiver.try_recv().is_err(), "the second was dropped");
+            assert_eq!(manager.registry_sizes().await, (1, 1));
+        }
     }
 }

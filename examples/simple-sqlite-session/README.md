@@ -1,14 +1,11 @@
-# Simple SQLite Storage Backend Example (2026-07-28 lane)
+# Simple SQLite Session Storage Example (2025-11-25)
 
-Demonstrates wiring a **durable SQLite storage backend** into an MCP server.
-On the 2026 stateless core there are no client-visible sessions — the storage
-backs the transport's internal per-request contexts and event streams. The
-demo tools drive the `SessionStorage` backend API directly against one
-durable record per run, so the persistence teaching is observable and true:
-`storage_info` counts accumulate across server restarts.
-
-Cross-request APPLICATION state belongs in your own store; the 2025-11-25
-stateful session model lives on the opt-in lane (see `stateful-server`).
+Demonstrates a durable SQLite session storage backend on **MCP 2025-11-25**,
+where sessions are visible to the client and the server stores them. The default
+2026-07-28 build has no sessions and does not use session storage, so this
+example pins the 2025-11-25 build in its `Cargo.toml`. The demo tools drive the
+`SessionStorage` API directly against one record per run: `storage_info` counts
+accumulate across server restarts.
 
 ## Features
 
@@ -25,16 +22,16 @@ stateful session model lives on the opt-in lane (see `stateful-server`).
 **Option A: Using Setup Utility (Recommended)**
 ```bash
 # Create SQLite database and tables
-SQLITE_PATH="./my-sessions.db" cargo run --bin sqlite-setup
+SQLITE_PATH="./my-sessions.db" cargo run -p simple-sqlite-session --bin sqlite-setup
 
 # Then run the server
-SQLITE_PATH="./my-sessions.db" cargo run --bin simple-sqlite-session
+SQLITE_PATH="./my-sessions.db" cargo run -p simple-sqlite-session --bin simple-sqlite-session
 ```
 
 **Option B: Automatic Creation**
 ```bash
 # Server will create database automatically if it doesn't exist
-cargo run --bin simple-sqlite-session
+cargo run -p simple-sqlite-session --bin simple-sqlite-session
 ```
 
 The setup utility creates the SQLite database file with all required tables and schema.
@@ -120,8 +117,8 @@ Perfect for:
 
 ## Durability walkthrough (verified)
 
-1. **Create database**: `SQLITE_PATH="./my-sessions.db" cargo run --bin sqlite-setup`
-2. **Start server**: `SQLITE_PATH="./my-sessions.db" cargo run --bin simple-sqlite-session`
+1. **Create database**: `SQLITE_PATH="./my-sessions.db" cargo run -p simple-sqlite-session --bin sqlite-setup`
+2. **Start server**: `SQLITE_PATH="./my-sessions.db" cargo run -p simple-sqlite-session --bin simple-sqlite-session`
 3. **Baseline**: `storage_info()` → note `stored_records`
 4. **Round-trip**: `store_value(key='user_id', value=123)` then
    `get_value(key='user_id')` → `123`
@@ -138,7 +135,7 @@ To delete the SQLite database file (permanent deletion):
 
 ```bash
 # WARNING: This will permanently delete ALL session data!
-CONFIRM_DELETE=yes SQLITE_PATH="./my-sessions.db" cargo run --bin sqlite-teardown
+CONFIRM_DELETE=yes SQLITE_PATH="./my-sessions.db" cargo run -p simple-sqlite-session --bin sqlite-teardown
 ```
 
 ## Database File
@@ -150,6 +147,6 @@ CONFIRM_DELETE=yes SQLITE_PATH="./my-sessions.db" cargo run --bin sqlite-teardow
 
 ## Available Commands
 
-- **`cargo run --bin sqlite-setup`** - Create SQLite database and tables
-- **`cargo run --bin simple-sqlite-session`** - Run the MCP server
-- **`cargo run --bin sqlite-teardown`** - Delete SQLite database file (requires `CONFIRM_DELETE=yes`)
+- **`cargo run -p simple-sqlite-session --bin sqlite-setup`** - Create SQLite database and tables
+- **`cargo run -p simple-sqlite-session --bin simple-sqlite-session`** - Run the MCP server
+- **`cargo run -p simple-sqlite-session --bin sqlite-teardown`** - Delete SQLite database file (requires `CONFIRM_DELETE=yes`)

@@ -252,16 +252,6 @@ brew tap cargo-lambda/cargo-lambda
 brew install cargo-lambda
 ```
 
-### DynamoDB Connection Error
-
-**Cause**: DynamoDB backend requires AWS credentials
-
-**Quick fix**: Test in CI without actual DynamoDB:
-```bash
-export CI_SANDBOX=1  # Uses in-memory storage for testing
-cargo lambda watch --package middleware-auth-lambda
-```
-
 ### Field Names Don't Match
 
 **Remember**: Fields are snake_case!

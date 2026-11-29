@@ -86,7 +86,7 @@ Guides you through deploying MCP servers on AWS Lambda:
 - **Builder** — `LambdaMcpServerBuilder` with all builder methods, feature flags, convenience presets
 - **Cold-start caching** — `OnceCell<LambdaMcpHandler>` pattern for handler reuse
 - **Streaming vs snapshot** — 4 handler/runtime combinations; GET /mcp is unconditionally 405 on 2026-07-28 regardless of mode (the standalone GET SSE listener is removed)
-- **Session storage** — ephemeral per-request on 2026-07-28 (DynamoDB not needed for session continuity); real cross-invocation sessions only on a 2025-11-25 build
+- **Session storage** — not used on 2026-07-28, which has no sessions; cross-invocation sessions exist only on a 2025-11-25 build
 - **Task support** — no Tasks-extension wiring yet for 2026-07-28; `.with_task_storage()`/DynamoDB task persistence is 2025-11-25-only
 - **CORS** — `cors_allow_all_origins()`, `cors_from_env()`, `cors_allow_origins()`
 - **Middleware, logging** — Same traits as HTTP servers, CloudWatch-optimized

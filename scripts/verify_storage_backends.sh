@@ -3,10 +3,8 @@
 # Session Storage Backends - Intent-Based Verification
 # Tests SQLite, PostgreSQL, DynamoDB, and stateful operations
 #
-# simple-sqlite-session, simple-postgres-session and simple-dynamodb-session
-# build against the default (2026-07-28 stateless) feature set plus their
-# storage backend feature. stateful-server pins protocol-2025-11-25 and
-# keeps the initialize handshake.
+# All four servers pin protocol-2025-11-25, where sessions exist, and use the
+# initialize handshake.
 #
 
 set -e
@@ -202,9 +200,9 @@ test_storage_server() {
 }
 
 # Test all 4 session storage servers (using their hardcoded ports from main.rs)
-test_storage_server "simple-sqlite-session" 8061 "SQLite session storage backend" "false" "2026"
-test_storage_server "simple-postgres-session" 8060 "PostgreSQL session storage backend" "true" "2026"
-test_storage_server "simple-dynamodb-session" 8062 "DynamoDB session storage backend" "true" "2026"
+test_storage_server "simple-sqlite-session" 8061 "SQLite session storage backend" "false" "2025"
+test_storage_server "simple-postgres-session" 8060 "PostgreSQL session storage backend" "true" "2025"
+test_storage_server "simple-dynamodb-session" 8062 "DynamoDB session storage backend" "true" "2025"
 test_storage_server "stateful-server" 8011 "Advanced stateful operations" "false" "2025"
 
 # Final summary

@@ -1,14 +1,11 @@
-# Simple DynamoDB Storage Backend Example (2026-07-28 lane)
+# Simple DynamoDB Session Storage Example (2025-11-25)
 
-Demonstrates wiring a **durable DynamoDB storage backend** into an MCP
-server. On the 2026 stateless core there are no client-visible sessions —
-the storage backs the transport's internal per-request contexts and event
-streams. The demo tools drive the `SessionStorage` backend API directly
-against one durable record per run: `storage_info` counts accumulate across
-server restarts, which is the observable persistence proof.
-
-Cross-request APPLICATION state belongs in your own store; the 2025-11-25
-stateful session model lives on the opt-in lane (see `stateful-server`).
+Demonstrates a durable DynamoDB session storage backend on **MCP 2025-11-25**,
+where sessions are visible to the client and the server stores them. The default
+2026-07-28 build has no sessions and does not use session storage, so this
+example pins the 2025-11-25 build in its `Cargo.toml`. The demo tools drive the
+`SessionStorage` API directly against one record per run: `storage_info` counts
+accumulate across server restarts.
 
 ## Features
 
@@ -39,16 +36,16 @@ export AWS_REGION=us-east-1
 **Option A: Using Setup Utility (Recommended)**
 ```bash
 # Create both DynamoDB tables (session + events)
-MCP_SESSION_TABLE=my-sessions AWS_REGION=us-east-1 cargo run --bin dynamodb-setup
+MCP_SESSION_TABLE=my-sessions AWS_REGION=us-east-1 cargo run -p simple-dynamodb-session --bin dynamodb-setup
 
 # Then run the server
-MCP_SESSION_TABLE=my-sessions cargo run --bin simple-dynamodb-session
+MCP_SESSION_TABLE=my-sessions cargo run -p simple-dynamodb-session --bin simple-dynamodb-session
 ```
 
 **Option B: Automatic Creation**
 ```bash
 # Server will create tables automatically if they don't exist
-cargo run --bin simple-dynamodb-session
+cargo run -p simple-dynamodb-session --bin simple-dynamodb-session
 ```
 
 The setup utility creates both required tables:
@@ -167,8 +164,8 @@ Your AWS credentials need these DynamoDB permissions:
 
 ## Durability walkthrough
 
-1. **Create tables**: `MCP_SESSION_TABLE=my-sessions cargo run --bin dynamodb-setup`
-2. **Start server**: `MCP_SESSION_TABLE=my-sessions cargo run --bin simple-dynamodb-session`
+1. **Create tables**: `MCP_SESSION_TABLE=my-sessions cargo run -p simple-dynamodb-session --bin dynamodb-setup`
+2. **Start server**: `MCP_SESSION_TABLE=my-sessions cargo run -p simple-dynamodb-session --bin simple-dynamodb-session`
 3. **Baseline**: `storage_info()` → note `stored_records`
 4. **Round-trip**: `store_value(key='user_id', value=123)` then
    `get_value(key='user_id')` → `123`
@@ -185,7 +182,7 @@ To delete all DynamoDB tables and data (permanent deletion):
 
 ```bash
 # WARNING: This will permanently delete ALL session data!
-CONFIRM_DELETE=yes MCP_SESSION_TABLE=my-sessions cargo run --bin dynamodb-teardown
+CONFIRM_DELETE=yes MCP_SESSION_TABLE=my-sessions cargo run -p simple-dynamodb-session --bin dynamodb-teardown
 ```
 
 This removes both tables:
@@ -194,6 +191,6 @@ This removes both tables:
 
 ## Available Commands
 
-- **`cargo run --bin dynamodb-setup`** - Create both DynamoDB tables
-- **`cargo run --bin simple-dynamodb-session`** - Run the MCP server
-- **`cargo run --bin dynamodb-teardown`** - Delete both DynamoDB tables (requires `CONFIRM_DELETE=yes`)
+- **`cargo run -p simple-dynamodb-session --bin dynamodb-setup`** - Create both DynamoDB tables
+- **`cargo run -p simple-dynamodb-session --bin simple-dynamodb-session`** - Run the MCP server
+- **`cargo run -p simple-dynamodb-session --bin dynamodb-teardown`** - Delete both DynamoDB tables (requires `CONFIRM_DELETE=yes`)

@@ -44,7 +44,29 @@ impl SessionEventDispatcher for StreamManagerEventDispatcher {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    #[cfg(feature = "protocol-2026-07-28")]
+    async fn dispatch_to_subscribers(
+        &self,
+        event_type: String,
+        data: serde_json::Value,
+    ) -> std::result::Result<(), String> {
+        let failed = self
+            .stream_manager
+            .broadcast_to_all_sessions(event_type, data)
+            .await
+            .map_err(|e| e.to_string())?;
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "delivery failed for streams: {}",
+                failed.join(", ")
+            ))
+        }
+    }
 }
+
 /// Tool change notifier backed by SessionManager for restart/redeploy fingerprint mismatch.
 /// Constructs the JSON-RPC notification payload centrally (same as ToolRegistry::broadcast_notification).
 #[cfg(feature = "http")]
@@ -623,6 +645,7 @@ impl McpServer {
         }
 
         // Start session cleanup task
+        #[cfg(feature = "protocol-2025-11-25")]
         let _cleanup_task = self.session_manager.clone().start_cleanup_task();
 
         // Recover stuck tasks on startup (tasks stuck in Working/InputRequired after unclean shutdown)
@@ -679,8 +702,10 @@ impl McpServer {
 
         let http_server = self.build_configured_http_builder().build();
 
-        // SSE is integrated directly into the session management
-        if self.enable_sse {
+        // SSE is integrated directly into the session management. On 2026-07-28
+        // change notifications go to `subscriptions/listen` streams whatever the
+        // GET SSE flag says, so the dispatcher is always installed.
+        if cfg!(feature = "protocol-2026-07-28") || self.enable_sse {
             debug!("SSE support enabled with integrated session management");
 
             // Install awaited event dispatcher for guaranteed persistence
@@ -779,6 +804,7 @@ impl McpServer {
         }
 
         // Start session cleanup task
+        #[cfg(feature = "protocol-2025-11-25")]
         let _cleanup_task = self.session_manager.clone().start_cleanup_task();
 
         // Recover stuck tasks on startup (tasks stuck in Working/InputRequired after unclean shutdown)
@@ -834,6 +860,13 @@ impl McpServer {
         }
 
         let http_server = self.build_configured_http_builder().build();
+
+        // `broadcast_event()` delivers here as it does under `run`.
+        #[cfg(feature = "protocol-2026-07-28")]
+        {
+            self.install_event_dispatcher(&http_server).await;
+            self.setup_sse_event_bridge().await;
+        }
 
         // Run server in background task
         let server_task = {

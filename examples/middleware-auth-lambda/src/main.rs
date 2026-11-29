@@ -243,21 +243,7 @@ async fn lambda_handler(
 
 /// Create the Lambda MCP handler with authentication middleware
 async fn create_lambda_mcp_handler() -> Result<turul_mcp_aws_lambda::LambdaMcpHandler, Error> {
-    use turul_mcp_session_storage::DynamoDbSessionStorage;
-
     info!("🔧 Creating Lambda MCP handler with auth middleware");
-
-    // DynamoDB backs the framework's internal per-request contexts and event
-    // streams on the 2026 stateless lane — there is no client-visible session.
-    // Each request writes an ephemeral row; for auth-only deployments the
-    // in-memory default avoids that per-request DynamoDB cost.
-    let storage = Arc::new(
-        DynamoDbSessionStorage::new()
-            .await
-            .map_err(|e| Error::from(format!("Failed to create DynamoDB storage: {}", e)))?,
-    );
-
-    info!("💾 DynamoDB storage initialized (per-request internal contexts)");
 
     // Create authentication middleware
     let auth_middleware = Arc::new(AuthMiddleware::new());
@@ -272,7 +258,6 @@ async fn create_lambda_mcp_handler() -> Result<turul_mcp_aws_lambda::LambdaMcpHa
         .name("middleware-auth-lambda")
         .version(env!("CARGO_PKG_VERSION"))
         .middleware(auth_middleware)
-        .storage(storage)
         .cors_allow_all_origins()
         .build()
         .await
@@ -297,7 +282,6 @@ async fn main() -> Result<(), Error> {
     info!("  - X-API-Key header validation");
     info!("  - Lambda authorizer context extraction");
     info!("  - User context injection");
-    info!("  - DynamoDB-backed per-request contexts (no client sessions on 2026)");
     info!("  - CORS support");
 
     info!("📋 Environment variables:");
@@ -309,14 +293,9 @@ async fn main() -> Result<(), Error> {
         "  - AWS_REGION: {}",
         env::var("AWS_REGION").unwrap_or("us-east-1".to_string())
     );
-    info!(
-        "  - MCP_SESSION_TABLE: {}",
-        env::var("MCP_SESSION_TABLE").unwrap_or("mcp-sessions".to_string())
-    );
 
-    // Build the handler eagerly in main() so DDB session storage init,
-    // server build, and tool registration land in Lambda's Init Duration
-    // — not inside the first invocation's handler_total.
+    // Build the handler eagerly in main() so server build and tool registration
+    // land in Lambda's Init Duration, not inside the first invocation.
     let handler = create_lambda_mcp_handler().await?;
     info!("🎯 Lambda handler ready with auth middleware");
 

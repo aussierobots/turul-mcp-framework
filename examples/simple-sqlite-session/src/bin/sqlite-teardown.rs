@@ -48,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!("");
         error!("To confirm deletion, run:");
         error!(
-            "  CONFIRM_DELETE=yes SQLITE_PATH={} cargo run --bin sqlite-teardown",
+            "  CONFIRM_DELETE=yes SQLITE_PATH={} cargo run -p simple-sqlite-session --bin sqlite-teardown",
             database_path
         );
         error!("");

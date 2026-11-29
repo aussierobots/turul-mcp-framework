@@ -1,18 +1,24 @@
-//! 2026-07-28 stateless-lane session construction over the buffered Lambda transport.
+//! 2026-07-28 stateless-lane request context over the buffered Lambda transport.
 //!
-//! The stateless core removes the client-visible `Mcp-Session-Id`, but every
-//! dispatched request still carries an internally-minted per-request session.
-//! Middleware state written via `SessionInjection::set_state` must therefore be
-//! readable from the tool's `SessionContext` — over the Lambda transport exactly
-//! as over the local `turul-http-mcp-server` transport.
+//! There is no session and nothing is stored. Each dispatched request still
+//! carries a `SessionContext` that lives as long as the request, so middleware
+//! state written via `SessionInjection::set_state` must be readable from the
+//! tool — over the Lambda transport exactly as over the local
+//! `turul-http-mcp-server` transport.
 //!
 //! Exercises the production path: `LambdaMcpServerBuilder` → `server.handler()`
 //! → `LambdaMcpHandler::handle()` (buffered, non-streaming Lambda runtime).
 #![cfg(feature = "protocol-2026-07-28")]
 
+#[path = "../../turul-mcp-session-storage/tests/support/recording_storage.rs"]
+mod recording_storage;
+
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
+use http_body_util::BodyExt;
+use recording_storage::RecordingStorage;
 use serde_json::json;
 
 use turul_http_mcp_server::middleware::{
@@ -155,6 +161,88 @@ async fn tool_receives_session_with_middleware_state_over_lambda_handle() {
         text.contains("acct-42"),
         "tool must read middleware-injected account_id, got: {text}"
     );
+}
+
+/// Reports progress, so a streaming call has a notification to deliver.
+#[derive(McpTool, Clone, Default)]
+#[tool(name = "worker", description = "Reports progress", output = String)]
+struct WorkerTool {}
+
+impl WorkerTool {
+    async fn execute(&self, session: Option<SessionContext>) -> McpResult<String> {
+        if let Some(session) = session {
+            session.notify_request_progress(0.5, Some(1.0)).await;
+        }
+        Ok("done".to_string())
+    }
+}
+
+/// A Lambda handler with a persistent backend configured never uses it: not on
+/// cold start, not for a buffered request and not for a streamed one.
+#[tokio::test]
+async fn buffered_and_streaming_requests_call_no_storage() {
+    let storage = Arc::new(RecordingStorage::default());
+    let server = LambdaMcpServerBuilder::new()
+        .name("stateless-session-test")
+        .version("1.0.0")
+        .storage(storage.clone())
+        .tool(WhoamiTool::default())
+        .tool(WorkerTool::default())
+        .middleware(Arc::new(AccountInjectingMiddleware))
+        .build()
+        .await
+        .expect("build lambda server");
+    let handler = server.handler().await.expect("create lambda handler");
+
+    let response = handler.handle(whoami_request()).await.expect("handle");
+    let body = response_json(&response);
+    assert_eq!(
+        body["result"]["structuredContent"]["output"], "acct-42",
+        "{body}"
+    );
+
+    let mut meta = request_meta();
+    meta["progressToken"] = json!("tok-1");
+    let request = http::Request::builder()
+        .method("POST")
+        .uri("/mcp")
+        .header("Content-Type", "application/json")
+        .header("Accept", "application/json, text/event-stream")
+        .header("MCP-Protocol-Version", "2026-07-28")
+        .header("Mcp-Method", "tools/call")
+        .header("Mcp-Name", "worker")
+        .body(lambda_http::Body::from(
+            json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                   "params": {"name": "worker", "arguments": {}, "_meta": meta}})
+            .to_string(),
+        ))
+        .unwrap();
+    let response = handler
+        .handle_streaming(request)
+        .await
+        .expect("handle_streaming");
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "text/event-stream");
+    assert!(response.headers().get("mcp-session-id").is_none());
+    let bytes = tokio::time::timeout(Duration::from_secs(5), response.into_body().collect())
+        .await
+        .expect("the stream ends")
+        .expect("body")
+        .to_bytes();
+    let messages: Vec<serde_json::Value> = String::from_utf8_lossy(&bytes)
+        .lines()
+        .filter_map(|l| l.strip_prefix("data: "))
+        .map(|d| serde_json::from_str(d).expect("JSON data"))
+        .collect();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    assert_eq!(messages[0]["method"], "notifications/progress");
+    assert_eq!(messages[0]["params"]["progressToken"], "tok-1");
+    assert_eq!(messages[1]["result"]["structuredContent"]["output"], "done");
+
+    // Let any task started on cold start run before looking.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let calls = storage.calls();
+    assert!(calls.is_empty(), "session storage was used: {calls:?}");
 }
 
 /// Middleware that rejects every request, simulating failed authentication.

@@ -51,8 +51,8 @@ let builder = LambdaMcpServerBuilder::default();
 
 | Method | Signature | Notes |
 |---|---|---|
-| `.storage()` | `fn storage(self, storage: Arc<BoxedSessionStorage>) -> Self` | Set session storage backend. |
-| `.dynamodb_storage()` | `async fn dynamodb_storage(self) -> Result<Self>` | DynamoDB from env. Requires `dynamodb` feature. |
+| `.storage()` | `fn storage(self, storage: Arc<BoxedSessionStorage>) -> Self` | Set session storage backend. 2025-11-25 only; unused on 2026-07-28. |
+| `.dynamodb_storage()` | `async fn dynamodb_storage(self) -> Result<Self>` | DynamoDB from env. Requires `dynamodb` feature. 2025-11-25 only. |
 | `.session_timeout_minutes()` | `fn session_timeout_minutes(self, minutes: u64) -> Self` | Default: 30. |
 | `.session_cleanup_interval_seconds()` | `fn session_cleanup_interval_seconds(self, seconds: u64) -> Self` | Default: 60. |
 | `.with_long_sessions()` | `fn with_long_sessions(self) -> Self` | 2hr timeout, 5min cleanup. |
@@ -103,8 +103,8 @@ These methods don't exist on a default 2026-07-28 build. `LambdaMcpServerBuilder
 
 | Method | Requires | What it does |
 |---|---|---|
-| `.production_config().await?` | `dynamodb` + `cors` | `dynamodb_storage()` + `cors_from_env()` |
-| `.development_config()` | `cors` | `InMemorySessionStorage` + `cors_allow_all_origins()` |
+| `.production_config().await?` | `dynamodb` + `cors` | `cors_from_env()`; on 2025-11-25 also `dynamodb_storage()` |
+| `.development_config()` | `cors` | `cors_allow_all_origins()`; on 2025-11-25 also `InMemorySessionStorage` |
 
 ### Build
 

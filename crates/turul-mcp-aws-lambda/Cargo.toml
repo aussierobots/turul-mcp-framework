@@ -1,6 +1,6 @@
 [package]
 name = "turul-mcp-aws-lambda"
-version = "0.4.17"
+version = "0.4.18"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -12,7 +12,8 @@ autoexamples = false                                                   # Disable
 documentation = "https://docs.rs/turul-mcp-aws-lambda"
 keywords.workspace = true
 categories = ["network-programming"]
-
+# Includes a test backend from a sibling crate, which a published archive lacks.
+exclude = ["tests/stateless_session_2026_07_28.rs"]
 
 [package.metadata.docs.rs]
 # Build the opt-in features too, so their API appears on docs.rs.
@@ -38,14 +39,14 @@ ext-server-card = ["turul-mcp-server/ext-server-card", "dep:turul-mcp-ext-server
 
 [dependencies]
 # Core MCP framework
-turul-mcp-server = { path = "../turul-mcp-server", version = "0.4.25", default-features = false }
-turul-http-mcp-server = { path = "../turul-http-mcp-server", version = "0.4.17", default-features = false }
+turul-mcp-server = { path = "../turul-mcp-server", version = "0.4.26", default-features = false }
+turul-http-mcp-server = { path = "../turul-http-mcp-server", version = "0.4.18", default-features = false }
 turul-rpc = { workspace = true, features = ["async"] }
 turul-mcp-protocol = { path = "../turul-mcp-protocol", version = "0.4.5", default-features = false }
 turul-mcp-ext-skills = { workspace = true, optional = true }
 turul-mcp-ext-server-card = { workspace = true, optional = true }
 turul-mcp-builders = { path = "../turul-mcp-builders", version = "0.4.7", default-features = false }
-turul-mcp-session-storage = { path = "../turul-mcp-session-storage", version = "0.4.5", default-features = false }
+turul-mcp-session-storage = { path = "../turul-mcp-session-storage", version = "0.4.6", default-features = false }
 turul-mcp-derive = { path = "../turul-mcp-derive", version = "0.4.12", default-features = false }
 turul-mcp-server-state-storage = { workspace = true, optional = true }
 

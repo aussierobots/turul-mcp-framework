@@ -7,6 +7,72 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.41] - 2026-11-29
+
+`turul-mcp-session-storage` 0.4.5 → 0.4.6, `turul-http-mcp-server` 0.4.17 → 0.4.18,
+`turul-mcp-server` 0.4.25 → 0.4.26, `turul-mcp-aws-lambda` 0.4.17 → 0.4.18.
+`turul-mcp-oauth` 0.4.8 → 0.4.9, because its pins move. `turul-mcp-client` 0.4.21 → 0.4.22,
+because its development dependency pins move; there is no client code change.
+
+### Fixed
+
+- **The 2026-07-28 server no longer uses session storage**
+  ([ADR-041](docs/adr/041-stateless-lane-never-touches-session-storage.md)).
+  MCP 2026-07-28 has no sessions, but the server created a stored record for every request,
+  wrote state and events to it, ran session cleanup, and read it to broadcast. The HTTP
+  server and the Lambda handler now perform no session storage operation of their own. SSE
+  responses to `POST` and `subscriptions/listen`, and cancellation by closing the stream, are
+  unchanged. The 2025-11-25 build is unchanged.
+- On 2026-07-28, metadata that middleware sets now reaches the tool.
+- A `subscriptions/listen` stream leaves nothing in memory when the client disconnects, or when
+  the request is cancelled while the stream is being registered.
+- `broadcast_event()` delivers to `subscriptions/listen` streams under `run_with_sse_access`
+  and with GET SSE turned off.
+- `development_config()` and `production_config()` on the Lambda builder no longer set up
+  session storage on 2026-07-28, so `production_config()` needs no DynamoDB access.
+
+### Changed
+
+On the 2026-07-28 build:
+
+- `SessionContext` state lasts for one request. It is held in memory and shared by that
+  context's clones. A later request never saw it before either, because each had a new session.
+- `.with_session_storage()` and the Lambda builder's `.storage()` still compile. The backend is
+  not used, and `build()` logs a warning.
+- Server statistics report 0 stored sessions and 0 events.
+- Server-wide notifications go to `subscriptions/listen` streams that asked for the type. A
+  stream registered directly with `StreamManager::register_streaming_connection` no longer
+  receives them. Lambda serves no listen stream, so there they reach nobody.
+- `register_streaming_connection` no longer looks the session up, so it never returns
+  `SessionNotFound`.
+- A notification for a request with no live stream is dropped. It used to be stored.
+- If you configured session storage only for a 2026-07-28 server, first remove the code that
+  constructs and passes the backend: constructing one can still access the database, creating
+  tables or running its own cleanup. Then remove its table, file or database, and the access
+  granted to it. Task storage and dynamic tool state are separate and still used.
+- The `simple-sqlite-session`, `simple-postgres-session` and `simple-dynamodb-session` examples
+  build on 2025-11-25. `middleware-auth-lambda` no longer needs DynamoDB.
+
+### Breaking
+
+Shipped as a patch, as every change on the 0.4 line is.
+
+- On 2026-07-28, `SessionEventDispatcher` has a new required method, `dispatch_to_subscribers`.
+  An implementation outside the framework must add it.
+- On 2026-07-28, `StreamManager::subscribe_to_notifications` and
+  `unsubscribe_from_notifications` are removed. 2025-11-25 keeps them.
+
+### Added
+
+- `turul_mcp_session_storage::METADATA_KEY_PREFIX` and `REQUEST_STATE_EXTENSION`.
+
+### Known limits
+
+- On 2025-11-25, metadata that middleware sets still does not reach the tool.
+- `SessionContext::notify_tools_changed`, `notify_resources_changed` and
+  `notify_resource_updated` still send on the caller's own response stream. MCP 2026-07-28
+  carries change notifications on `subscriptions/listen` streams only.
+
 ## [0.4.40] - 2026-11-29
 
 `turul-mcp-server` 0.4.24 → 0.4.25, to republish its crates.io README. `turul-mcp-aws-lambda`
@@ -3579,7 +3645,8 @@ turul-mcp-server = { version = "0.3.27", features = ["sqlite"] }
 - AWS Lambda support
 - 42+ working examples
 
-[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.40...HEAD
+[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.41...HEAD
+[0.4.41]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.40...v0.4.41
 [0.4.40]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.39...v0.4.40
 [0.4.39]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.38...v0.4.39
 [0.4.38]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.37...v0.4.38

@@ -22,7 +22,11 @@ use tracing::{debug, error, info, warn};
 use uuid::Uuid;
 
 use turul_mcp_protocol::{ClientCapabilities, Implementation, McpVersion, ServerCapabilities};
-use turul_mcp_session_storage::{SessionStorage, SessionStorageError, SessionView};
+#[cfg(feature = "protocol-2026-07-28")]
+use turul_mcp_session_storage::REQUEST_STATE_EXTENSION;
+use turul_mcp_session_storage::{
+    METADATA_KEY_PREFIX, SessionStorage, SessionStorageError, SessionView,
+};
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 
@@ -44,40 +48,32 @@ type GetStateFn = Arc<dyn Fn(&str) -> BoxFuture<Option<Value>> + Send + Sync>;
 type SetStateFn = Arc<dyn Fn(&str, Value) -> BoxFuture<()> + Send + Sync>;
 type RemoveStateFn = Arc<dyn Fn(&str) -> BoxFuture<Option<Value>> + Send + Sync>;
 
-#[derive(Clone)]
-/// Handle to one session: its identifier, async access to its state, and notification and event delivery.
-pub struct SessionContext {
-    /// Unique session identifier.
-    pub session_id: String,
-    /// Gets session state value by key (async).
-    pub get_state: GetStateFn,
-    /// Sets session state value by key (async).
-    pub set_state: SetStateFn,
-    /// Removes session state value by key (async).
-    pub remove_state: RemoveStateFn,
-    /// Checks if session is initialized (async).
-    pub is_initialized: Arc<dyn Fn() -> BoxFuture<bool> + Send + Sync>,
-    /// Sends notification to this session (async).
-    pub send_notification: Arc<dyn Fn(SessionEvent) -> BoxFuture<()> + Send + Sync>,
-    /// NotificationBroadcaster for sending MCP-compliant notifications.
-    pub broadcaster: Option<Arc<dyn std::any::Any + Send + Sync>>,
-    /// Request-scoped extensions (auth claims, middleware data).
-    ///
-    /// Populated by transport from `RequestContext.extensions` via JSON-RPC `SessionContext`.
-    /// Never persisted to session storage — exists only for the duration of one request.
-    pub extensions: HashMap<String, Value>,
+/// The state closures of a [`SessionContext`].
+struct StateAccess {
+    get_state: GetStateFn,
+    set_state: SetStateFn,
+    remove_state: RemoveStateFn,
+    is_initialized: Arc<dyn Fn() -> BoxFuture<bool> + Send + Sync>,
 }
 
-impl SessionContext {
-    /// Creates from JSON-RPC server's SessionContext with proper NotificationBroadcaster integration.
-    pub(crate) fn from_json_rpc_with_broadcaster(
-        json_rpc_ctx: turul_rpc::SessionContext,
+/// Locks a request's state; a panic elsewhere cannot leave the map half-written.
+#[cfg(feature = "protocol-2026-07-28")]
+fn lock_state(
+    state: &std::sync::Mutex<serde_json::Map<String, Value>>,
+) -> std::sync::MutexGuard<'_, serde_json::Map<String, Value>> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl StateAccess {
+    /// State in the storage record of `session_id`.
+    #[cfg(feature = "protocol-2025-11-25")]
+    fn stored(
+        session_id: &str,
         storage: Arc<dyn SessionStorage<Error = SessionStorageError>>,
     ) -> Self {
-        let session_id = json_rpc_ctx.session_id.clone();
-        let broadcaster = json_rpc_ctx.broadcaster.clone();
-
-        // Use real storage for state management
+        let session_id = session_id.to_string();
         let get_state = {
             let storage = storage.clone();
             let session_id = session_id.clone();
@@ -156,6 +152,116 @@ impl SessionContext {
                     }
                 })
             })
+        };
+
+        Self {
+            get_state,
+            set_state,
+            remove_state,
+            is_initialized,
+        }
+    }
+
+    /// State in memory, owned by the context and its clones. `seed` is the
+    /// object the transport handed over; anything else is discarded.
+    #[cfg(feature = "protocol-2026-07-28")]
+    fn request_scoped(seed: Option<Value>) -> Self {
+        let state = match seed {
+            Some(Value::Object(state)) => state,
+            _ => Default::default(),
+        };
+        let state = Arc::new(std::sync::Mutex::new(state));
+        // Like writes and removals, a read happens when its future is awaited.
+        let get_state: GetStateFn = {
+            let state = state.clone();
+            Arc::new(move |key: &str| -> BoxFuture<Option<Value>> {
+                let state = state.clone();
+                let key = key.to_string();
+                Box::pin(async move { lock_state(&state).get(&key).cloned() })
+            })
+        };
+        let set_state: SetStateFn = {
+            let state = state.clone();
+            Arc::new(move |key: &str, value: Value| -> BoxFuture<()> {
+                let state = state.clone();
+                let key = key.to_string();
+                Box::pin(async move {
+                    lock_state(&state).insert(key, value);
+                })
+            })
+        };
+        let remove_state: RemoveStateFn = {
+            Arc::new(move |key: &str| -> BoxFuture<Option<Value>> {
+                let state = state.clone();
+                let key = key.to_string();
+                Box::pin(async move { lock_state(&state).remove(&key) })
+            })
+        };
+
+        Self {
+            get_state,
+            set_state,
+            remove_state,
+            // There is no initialize handshake on this revision.
+            is_initialized: Arc::new(|| -> BoxFuture<bool> { Box::pin(async { false }) }),
+        }
+    }
+}
+
+#[derive(Clone)]
+/// Handle to one session: its identifier, async access to its state, and notification and event delivery.
+pub struct SessionContext {
+    /// Unique session identifier.
+    pub session_id: String,
+    /// Gets session state value by key (async).
+    pub get_state: GetStateFn,
+    /// Sets session state value by key (async).
+    pub set_state: SetStateFn,
+    /// Removes session state value by key (async).
+    pub remove_state: RemoveStateFn,
+    /// Checks if session is initialized (async).
+    pub is_initialized: Arc<dyn Fn() -> BoxFuture<bool> + Send + Sync>,
+    /// Sends notification to this session (async).
+    pub send_notification: Arc<dyn Fn(SessionEvent) -> BoxFuture<()> + Send + Sync>,
+    /// NotificationBroadcaster for sending MCP-compliant notifications.
+    pub broadcaster: Option<Arc<dyn std::any::Any + Send + Sync>>,
+    /// Request-scoped extensions (auth claims, middleware data).
+    ///
+    /// Populated by transport from `RequestContext.extensions` via JSON-RPC `SessionContext`.
+    /// Never persisted to session storage — exists only for the duration of one request.
+    pub extensions: HashMap<String, Value>,
+}
+
+impl SessionContext {
+    /// Creates from JSON-RPC server's SessionContext with proper NotificationBroadcaster integration.
+    pub(crate) fn from_json_rpc_with_broadcaster(
+        #[cfg_attr(feature = "protocol-2025-11-25", allow(unused_mut))]
+        mut json_rpc_ctx: turul_rpc::SessionContext,
+        storage: Arc<dyn SessionStorage<Error = SessionStorageError>>,
+    ) -> Self {
+        let session_id = json_rpc_ctx.session_id.clone();
+        let broadcaster = json_rpc_ctx.broadcaster.clone();
+
+        // 2025-11-25: state lives in the session's storage record.
+        #[cfg(feature = "protocol-2025-11-25")]
+        let StateAccess {
+            get_state,
+            set_state,
+            remove_state,
+            is_initialized,
+        } = StateAccess::stored(&session_id, storage);
+
+        // 2026-07-28: state lives with the request, starting from what its
+        // middleware wrote. Storage is not used.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let StateAccess {
+            get_state,
+            set_state,
+            remove_state,
+            is_initialized,
+        } = {
+            let _ = storage;
+            StateAccess::request_scoped(json_rpc_ctx.extensions.remove(REQUEST_STATE_EXTENSION))
         };
 
         // Store the broadcaster in the send_notification closure for later use by notify methods
@@ -674,8 +780,8 @@ impl SessionContext {
 
 /// Implements `SessionView` (defined in `turul-mcp-session-storage`) for `SessionContext`.
 ///
-/// This allows `SessionContext` to be used with middleware. Metadata is stored using a
-/// special prefix ("__meta__:") to distinguish it from regular state.
+/// This allows `SessionContext` to be used with middleware. Metadata is stored under
+/// [`METADATA_KEY_PREFIX`] to distinguish it from regular state.
 #[async_trait]
 impl SessionView for SessionContext {
     fn session_id(&self) -> &str {
@@ -693,13 +799,13 @@ impl SessionView for SessionContext {
 
     async fn get_metadata(&self, key: &str) -> Result<Option<Value>, String> {
         // Store metadata with a special prefix to distinguish from regular state
-        let metadata_key = format!("__meta__:{}", key);
+        let metadata_key = format!("{METADATA_KEY_PREFIX}{key}");
         Ok((self.get_state)(&metadata_key).await)
     }
 
     async fn set_metadata(&self, key: &str, value: Value) -> Result<(), String> {
         // Store metadata with a special prefix to distinguish from regular state
-        let metadata_key = format!("__meta__:{}", key);
+        let metadata_key = format!("{METADATA_KEY_PREFIX}{key}");
         (self.set_state)(&metadata_key, value).await;
         Ok(())
     }
@@ -933,20 +1039,30 @@ async fn parse_and_send_notification_with_broadcaster(
     Ok(())
 }
 
-/// Awaitable dispatcher for session events that need guaranteed persistence
-/// and live delivery. Installed by the runtime (HTTP server, Lambda) during
-/// construction. Without a dispatcher, events are best-effort only (in-memory
-/// channels, no persistence guarantee).
+/// Awaitable dispatcher for events that a transport delivers to clients.
+/// Installed by the runtime (HTTP server, Lambda) during construction. Without
+/// a dispatcher, events reach only the in-memory observer channels.
 ///
-/// The dispatcher is called from `SessionManager::broadcast_event()` on the
-/// request path, ensuring persistence completes before the request returns.
+/// `SessionManager::broadcast_event()` awaits it on the request path.
 #[async_trait]
 pub trait SessionEventDispatcher: Send + Sync {
-    /// Persists and delivers an event to a specific session.
-    /// MUST complete persistence before returning.
+    /// Delivers an event to one session.
+    ///
+    /// On 2025-11-25 the event is also stored for resumption, and storing it
+    /// MUST complete before this returns. On 2026-07-28 nothing is stored: the
+    /// event reaches the live stream registered under `session_id`, or is dropped.
     async fn dispatch_to_session(
         &self,
         session_id: &str,
+        event_type: String,
+        data: serde_json::Value,
+    ) -> Result<(), String>;
+
+    /// Delivers a change notification to every open `subscriptions/listen`
+    /// stream that asked for `event_type`. Having no such stream is success.
+    #[cfg(feature = "protocol-2026-07-28")]
+    async fn dispatch_to_subscribers(
+        &self,
         event_type: String,
         data: serde_json::Value,
     ) -> Result<(), String>;
@@ -1692,11 +1808,15 @@ impl SessionManager {
         Ok(())
     }
 
-    /// Broadcasts an event to all sessions.
+    /// Broadcasts an event.
     ///
-    /// For `SessionEvent::Custom`: uses `storage.list_sessions()` to enumerate targets
-    /// from the storage backend (not the in-memory cache). Filters terminated sessions.
-    /// Returns `Err` if storage enumeration or any session dispatch fails.
+    /// For `SessionEvent::Custom`, the installed [`SessionEventDispatcher`] delivers it:
+    /// - 2026-07-28: to the open `subscriptions/listen` streams that asked for the type.
+    ///   Storage is not used.
+    /// - 2025-11-25: to every session in the storage backend (not the in-memory cache),
+    ///   skipping terminated ones.
+    ///
+    /// Returns `Err` if enumeration or a dispatch fails.
     ///
     /// For non-Custom events: uses in-memory cache only, best-effort, always returns `Ok(())`.
     pub async fn broadcast_event(&self, event: SessionEvent) -> std::result::Result<(), String> {
@@ -1711,8 +1831,24 @@ impl SessionManager {
             ids
         };
 
-        // Step 2: storage-backed targeting for Custom events.
+        // Step 2: client delivery for Custom events.
         let mut dispatch_errors: Vec<String> = Vec::new();
+        #[cfg(feature = "protocol-2026-07-28")]
+        if let SessionEvent::Custom {
+            ref event_type,
+            ref data,
+        } = event
+        {
+            let dispatcher = self.event_dispatcher.read().await.clone();
+            if let Some(ref dispatcher) = dispatcher
+                && let Err(e) = dispatcher
+                    .dispatch_to_subscribers(event_type.clone(), data.clone())
+                    .await
+            {
+                dispatch_errors.push(e);
+            }
+        }
+        #[cfg(feature = "protocol-2025-11-25")]
         if let SessionEvent::Custom {
             ref event_type,
             ref data,
@@ -1917,6 +2053,88 @@ pub trait SessionAware {
         params: Option<Value>,
         session: Option<SessionContext>,
     ) -> Result<Value, String>;
+}
+
+/// The request-scoped state of a 2026-07-28 `SessionContext`.
+#[cfg(all(test, feature = "protocol-2026-07-28"))]
+mod request_state_tests {
+    use super::*;
+    use serde_json::json;
+    use turul_mcp_session_storage::InMemorySessionStorage;
+
+    fn context(extensions: Value) -> SessionContext {
+        let Value::Object(extensions) = extensions else {
+            panic!("extensions are an object");
+        };
+        SessionContext::from_json_rpc_with_broadcaster(
+            turul_rpc::SessionContext {
+                session_id: "request".to_string(),
+                metadata: HashMap::new(),
+                broadcaster: None,
+                timestamp: 0,
+                extensions: extensions.into_iter().collect(),
+            },
+            Arc::new(InMemorySessionStorage::new()),
+        )
+    }
+
+    /// A future reads when it is awaited, as writes and removals do.
+    #[tokio::test]
+    async fn a_read_future_sees_a_write_made_before_it_is_awaited() {
+        let context = context(json!({}));
+        let read = (context.get_state)("key");
+        (context.set_state)("key", json!("written")).await;
+        assert_eq!(read.await, Some(json!("written")));
+    }
+
+    #[tokio::test]
+    async fn the_bridge_object_seeds_state_and_is_removed() {
+        let context = context(json!({
+            REQUEST_STATE_EXTENSION: {"from": "middleware"},
+            "auth.subject": "alice",
+        }));
+        assert_eq!((context.get_state)("from").await, Some(json!("middleware")));
+        assert!(!context.extensions.contains_key(REQUEST_STATE_EXTENSION));
+        assert_eq!(
+            context.extensions.get("auth.subject"),
+            Some(&json!("alice"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bridge_value_that_is_not_an_object_is_discarded() {
+        for value in [json!("text"), json!(["from"]), json!(7), Value::Null] {
+            let context = context(json!({
+                REQUEST_STATE_EXTENSION: value.clone(),
+                "mcp:mrtr:requestState": "kept",
+            }));
+            assert_eq!((context.get_state)("from").await, None, "{value}");
+            assert!(!context.extensions.contains_key(REQUEST_STATE_EXTENSION));
+            assert_eq!(
+                context.extensions.get("mcp:mrtr:requestState"),
+                Some(&json!("kept")),
+                "{value}"
+            );
+        }
+    }
+
+    /// A task worker keeps a clone after the request's own context is gone.
+    #[tokio::test]
+    async fn a_retained_clone_keeps_the_state() {
+        let original = context(json!({REQUEST_STATE_EXTENSION: {"who": "task"}}));
+        let retained = original.clone();
+        (original.set_state)("round", json!(1)).await;
+        drop(original);
+        let seen = tokio::spawn(async move {
+            (
+                (retained.get_state)("who").await,
+                (retained.get_state)("round").await,
+            )
+        })
+        .await
+        .unwrap();
+        assert_eq!(seen, (Some(json!("task")), Some(json!(1))));
+    }
 }
 
 #[cfg(test)]

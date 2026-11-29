@@ -531,6 +531,9 @@ impl LambdaMcpServerBuilder {
     /// - `SqliteSessionStorage` - For single-instance persistence
     /// - `PostgreSqlSessionStorage` - For multi-instance deployments
     /// - `DynamoDbSessionStorage` - For serverless AWS deployments
+    ///
+    /// Sessions exist on 2025-11-25 only. The 2026-07-28 server is stateless and
+    /// does not use the backend; `build()` logs a warning when one is given.
     pub fn storage(mut self, storage: Arc<BoxedSessionStorage>) -> Self {
         self.session_storage = Some(storage);
         self
@@ -542,6 +545,9 @@ impl LambdaMcpServerBuilder {
     /// - `SESSION_TABLE_NAME` or `MCP_SESSION_TABLE` - DynamoDB table name
     /// - `AWS_REGION` - AWS region
     /// - AWS credentials from standard AWS credential chain
+    ///
+    /// For 2025-11-25. The 2026-07-28 server does not use session storage, yet
+    /// this still constructs the backend, which may create the table.
     #[cfg(feature = "dynamodb")]
     pub async fn dynamodb_storage(self) -> Result<Self> {
         use turul_mcp_session_storage::DynamoDbSessionStorage;
@@ -668,23 +674,28 @@ impl LambdaMcpServerBuilder {
         self
     }
 
-    /// Create with DynamoDB storage and environment-based CORS
-    ///
-    /// This is the recommended configuration for production Lambda deployments.
+    /// The recommended configuration for production Lambda deployments:
+    /// environment-based CORS, and on 2025-11-25 DynamoDB session storage.
     #[cfg(all(feature = "dynamodb", feature = "cors"))]
     pub async fn production_config(self) -> Result<Self> {
-        Ok(self.dynamodb_storage().await?.cors_from_env())
+        #[cfg(feature = "protocol-2025-11-25")]
+        let builder = self.dynamodb_storage().await?;
+        #[cfg(feature = "protocol-2026-07-28")]
+        let builder = self;
+        Ok(builder.cors_from_env())
     }
 
-    /// Create with in-memory storage and permissive CORS
-    ///
-    /// This is the recommended configuration for development and testing.
+    /// The recommended configuration for development and testing: permissive
+    /// CORS, and on 2025-11-25 in-memory session storage.
     #[cfg(feature = "cors")]
     pub fn development_config(self) -> Self {
-        use turul_mcp_session_storage::InMemorySessionStorage;
-
-        self.storage(Arc::new(InMemorySessionStorage::new()))
-            .cors_allow_all_origins()
+        #[cfg(feature = "protocol-2025-11-25")]
+        let builder = self.storage(Arc::new(
+            turul_mcp_session_storage::InMemorySessionStorage::new(),
+        ));
+        #[cfg(feature = "protocol-2026-07-28")]
+        let builder = self;
+        builder.cors_allow_all_origins()
     }
 
     /// Build the Lambda MCP server.
@@ -693,8 +704,6 @@ impl LambdaMcpServerBuilder {
     /// [`McpServerBuilder::build`]; its configuration errors are returned as
     /// [`LambdaError::Configuration`].
     pub async fn build(mut self) -> Result<LambdaMcpServer> {
-        use turul_mcp_session_storage::InMemorySessionStorage;
-
         // Origin validation policy: an explicit `.origin_policy()`
         // wins; otherwise an explicit CORS configuration is the operator's
         // declaration of allowed origins and the policy follows it. With no
@@ -713,12 +722,13 @@ impl LambdaMcpServerBuilder {
             }
         }
 
-        let session_storage = self
-            .session_storage
-            .unwrap_or_else(|| Arc::new(InMemorySessionStorage::new()));
-        let core = self
-            .inner
-            .with_session_storage(session_storage)
+        // The core server defaults to in-memory storage; pass a backend only
+        // when one was configured.
+        let inner = match self.session_storage {
+            Some(storage) => self.inner.with_session_storage(storage),
+            None => self.inner,
+        };
+        let core = inner
             .build()
             .map_err(|e| LambdaError::Configuration(e.to_string()))?;
 
@@ -808,6 +818,31 @@ mod tests {
     use super::*;
     use turul_mcp_builders::prelude::*;
     use turul_mcp_session_storage::InMemorySessionStorage; // HasBaseMetadata, HasDescription, etc.
+
+    #[cfg(all(feature = "cors", feature = "protocol-2026-07-28"))]
+    #[test]
+    fn development_config_configures_no_session_storage() {
+        let builder = LambdaMcpServerBuilder::new().development_config();
+        assert!(builder.session_storage.is_none());
+        assert!(builder.cors_config.is_some());
+    }
+
+    /// The gate that runs this points DynamoDB at a closed port, so a preset
+    /// that constructed the backend would fail here and reach no account.
+    #[cfg(all(
+        feature = "dynamodb",
+        feature = "cors",
+        feature = "protocol-2026-07-28"
+    ))]
+    #[tokio::test]
+    async fn production_config_constructs_no_session_storage() {
+        let builder = LambdaMcpServerBuilder::new()
+            .production_config()
+            .await
+            .expect("no backend is constructed");
+        assert!(builder.session_storage.is_none());
+        assert!(builder.cors_config.is_some());
+    }
 
     // Mock tool for testing
     #[derive(Clone, Default)]

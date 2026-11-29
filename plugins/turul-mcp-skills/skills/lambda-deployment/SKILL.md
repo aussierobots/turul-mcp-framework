@@ -290,22 +290,22 @@ The Lambda adapter converts camelCase authorizer fields to snake_case headers (`
 ## Convenience Presets
 
 ```rust
-// Production: DynamoDB sessions + env-based CORS
+// Production: env-based CORS (plus DynamoDB sessions on 2025-11-25)
 // Requires features: dynamodb + cors
 let server = LambdaMcpServerBuilder::new()
     .name("prod-server")
     .version("1.0.0")
-    .production_config().await?   // DynamoDbSessionStorage::new() + cors_from_env()
+    .production_config().await?   // cors_from_env()
     .tool(MyTool::default())
     .build()
     .await?;
 
-// Development: InMemory sessions + allow-all CORS
+// Development: allow-all CORS (plus in-memory sessions on 2025-11-25)
 // Requires feature: cors
 let server = LambdaMcpServerBuilder::new()
     .name("dev-server")
     .version("1.0.0")
-    .development_config()          // InMemorySessionStorage + cors_allow_all_origins()
+    .development_config()          // cors_allow_all_origins()
     .tool(MyTool::default())
     .build()
     .await?;
@@ -313,7 +313,7 @@ let server = LambdaMcpServerBuilder::new()
 
 ## Common Mistakes
 
-1. **Assuming `InMemorySessionStorage` is unsafe in production Lambda on 2026-07-28** — it isn't. Sessions are ephemeral per-request under the stateless core regardless of backend; there's nothing to lose on container recycle. This concern is real only on a 2025-11-25 build, where `DynamoDbSessionStorage` is needed for persistence across invocations.
+1. **Configuring session storage on 2026-07-28** — the stateless server has no sessions and does not use a backend; `build()` logs a warning if you pass one. A 2025-11-25 build needs `DynamoDbSessionStorage` to keep sessions across invocations.
 
 2. **Using `handle()` with `.sse(true)` expecting real-time streaming** — `handle()` returns SSE snapshots, not real-time streams. For real-time SSE, use `run_streaming(handler)` or `run_streaming_with(dispatch)` + the `streaming` Cargo feature.
 

@@ -1,6 +1,6 @@
 # Storage Backend Matrix
 
-Decision matrix for session and task storage backends in the Turul MCP Framework. Backends share a builder API, but the method name differs by target: `turul-mcp-server` uses `.with_session_storage()` / `.with_task_storage()`, while `turul-mcp-aws-lambda`'s builder uses `.storage()`. Only the config struct and feature flags differ beyond that.
+Decision matrix for session and task storage backends in the Turul MCP Framework. Session storage is used on MCP 2025-11-25 only: the default 2026-07-28 build has no sessions and never uses it. Backends share a builder API, but the method name differs by target: `turul-mcp-server` uses `.with_session_storage()` / `.with_task_storage()`, while `turul-mcp-aws-lambda`'s builder uses `.storage()`. Only the config struct and feature flags differ beyond that.
 
 All backends pass the same parity test suite ensuring session isolation, TTL enforcement, and state machine correctness. See: [CLAUDE.md — Session Management](https://github.com/aussierobots/turul-mcp-framework/blob/main/CLAUDE.md#session-management)
 

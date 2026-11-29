@@ -1,6 +1,6 @@
 [package]
 name = "middleware-auth-lambda"
-version = "0.4.0"
+version = "0.4.1"
 edition.workspace = true
 publish = false
 description = "AWS Lambda MCP server with authentication middleware"
@@ -15,14 +15,10 @@ path = "src/main.rs"
 lambda_http = { workspace = true }
 lambda_runtime = { workspace = true }
 
-# AWS SDK for session storage
-aws-config = { workspace = true }
-aws-sdk-dynamodb = { workspace = true }
-
 # MCP framework
 turul-mcp-server = { workspace = true }
 turul-mcp-protocol = { workspace = true }
-turul-mcp-session-storage = { workspace = true, features = ["dynamodb"] }
+turul-mcp-session-storage = { workspace = true }
 turul-mcp-aws-lambda = { workspace = true }
 turul-http-mcp-server = { workspace = true }
 
