@@ -3,7 +3,7 @@
 [![Crates.io](https://img.shields.io/crates/v/turul-mcp-server.svg)](https://crates.io/crates/turul-mcp-server)
 [![Documentation](https://docs.rs/turul-mcp-server/badge.svg)](https://docs.rs/turul-mcp-server)
 
-High-level framework for building Model Context Protocol (MCP) servers. The default build targets the MCP 2026-07-28 stateless core (`server/discover`, per-request `_meta`, no `Mcp-Session-Id`); MCP 2025-11-25 is opt-in via `--no-default-features --features http,sse,protocol-2025-11-25`.
+Build Model Context Protocol (MCP) servers in Rust: write tools as `async fn`s, and the framework generates their schemas and serves them over HTTP. Targets MCP 2026-07-28.
 
 ## Overview
 
@@ -11,53 +11,33 @@ High-level framework for building Model Context Protocol (MCP) servers. The defa
 
 ## Features
 
-- ✅ **MCP 2026-07-28 Default** - Stateless core (`server/discover`, per-request `_meta`); 2025-11-25 opt-in
-- ✅ **Zero-Configuration** - Framework auto-determines ALL methods from types  
-- ✅ **Four Tool Creation Levels** - Function/derive/builder/manual approaches
-- ✅ **Real-time Notifications** - SSE streaming with JSON-RPC format
-- ✅ **Session Management** - UUID v7 sessions with automatic cleanup
-- ✅ **Pluggable Storage** - InMemory, SQLite, PostgreSQL, DynamoDB backends
-- ✅ **Task Support** - long-running task lifecycle with pluggable storage (core tasks are a 2025-11-25 opt-in feature; 2026-07-28 moves tasks to an extension)
-- ✅ **Type Safety** - Compile-time schema generation and validation
-
-## Architectural Patterns
-
-This framework supports two primary architectural patterns for building MCP servers:
-
-1. **Simple (Integrated Transport):** This is the easiest way to get started. The `McpServer` includes a default HTTP transport layer. You can configure and run the server with a single builder chain, as shown in the Quick Start examples below. This is recommended for most use cases.
-
-2. **Advanced (Pluggable Transport):** For more complex scenarios, such as serverless deployments or custom transports, you can use `McpServer::builder()` to create a transport-agnostic configuration object. This object is then passed to a separate transport crate, like `turul-mcp-aws-lambda` or `turul-http-mcp-server`, for execution. This provides maximum flexibility.
-
-See the `turul-http-mcp-server` README for a detailed example of the pluggable transport pattern.
+- ✅ **MCP 2026-07-28 by default** - stateless Streamable HTTP. The 2025-11-25 server is available from a workspace checkout only.
+- ✅ **Typed tools** - define parameters and return values in Rust and let Turul generate the tool schema
+- ✅ **Four ways to write a tool** - function macro, derive, builder, or a manual trait impl
+- ✅ **Progress and notifications** - streamed to the caller on the request's response
+- ✅ **Pluggable storage** - in memory, SQLite, PostgreSQL or DynamoDB, for Tasks-extension tasks and for 2025-11-25 sessions
 
 ## Quick Start
 
-Add this to your `Cargo.toml`:
+Create a project and add the two dependencies it needs:
 
-```toml
-[dependencies]
-turul-mcp-server = "0.4"
-turul-mcp-derive = "0.4"    # Required for function macros and derive macros
-tokio = { version = "1.0", features = ["full"] }
-
-# Required whenever you use `#[mcp_tool]` or `#[derive(McpTool)]`. Generated code
-# is compiled in YOUR crate, so the names it emits resolve against YOUR dependency
-# list — these must be your direct dependencies too. Omit them and you get
-# `E0433 cannot find module or crate …` plus unsatisfied `Has*` bounds, all
-# pointing at macro-generated code.
-turul-mcp-builders = "0.4"
-turul-mcp-protocol = "0.4"
-serde_json = "1"
-async-trait = "0.1"
+```bash
+cargo new turul-hello
+cd turul-hello
+cargo add turul-mcp-server
+cargo add tokio --features full
 ```
 
-> This is the framework's normal shape, not a workaround: all 33 macro-using
-> examples in the repository declare exactly these six.
+`use turul_mcp_server::prelude::*;` brings in `McpServer`, `McpResult`, `SessionContext` and
+every macro (`#[mcp_tool]`, `#[derive(McpTool)]`, `#[mcp_resource]`, and the rest). The macros
+need no other crate. Add `serde_json` (`cargo add serde_json`) when your own code builds JSON,
+as the builder and resource examples below do.
 
 ### Level 1: Function Macros (Simplest)
 
+Put this in `src/main.rs`:
+
 ```rust
-use turul_mcp_derive::mcp_tool;
 use turul_mcp_server::prelude::*;
 
 #[mcp_tool(name = "add", description = "Add two numbers")]
@@ -70,15 +50,11 @@ async fn add(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Bind through a typed `let`: inlining `.parse()?` into `.bind_address(...)`
-    // makes `?` resolve against McpError, which has no `From<AddrParseError>`.
-    let bind_address: std::net::SocketAddr = "127.0.0.1:8641".parse()?;
-
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool_fn(add) // Use original function name
-        .bind_address(bind_address)
+        .bind_address("127.0.0.1:8641".parse()?)
         .build()?;
 
     server.run().await?;
@@ -86,11 +62,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+**Try it.** Run `cargo run`, then call the tool from another terminal:
+
+```bash
+curl -sS http://127.0.0.1:8641/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: add' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":5,"b":3},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+The response contains `"structuredContent":{"result":8.0}`. For this `tools/call` request, set
+`Mcp-Method: tools/call` and `Mcp-Name: add`. An MCP client library sets both for you.
+
 ### Level 2: Derive Macros (Struct-Based)
-*Requires: `turul-mcp-derive = "0.4"` dependency*
 
 ```rust
-use turul_mcp_derive::McpTool;
 use turul_mcp_server::prelude::*;
 
 #[derive(McpTool, Clone)]
@@ -117,19 +105,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bind_address("127.0.0.1:8641".parse()?)  // Default port
         .build()?;
 
-    server.run().await
+    server.run().await?;
+    Ok(())
 }
 ```
 
 ### Level 3: Builder Pattern (Runtime Flexibility)
 
-**Note**: `ToolBuilder` is re-exported from the server crate for convenience. You can use either:
-- `turul_mcp_server::ToolBuilder` (recommended for servers)  
-- `turul_mcp_builders::ToolBuilder` (direct import)
-
 ```rust
 use turul_mcp_server::prelude::*;
-use turul_mcp_builders::ToolBuilder;
+use turul_mcp_server::ToolBuilder;
 use serde_json::json;
 
 #[tokio::main]
@@ -157,9 +142,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .bind_address("127.0.0.1:8641".parse()?)  // Default port
         .build()?;
 
-    server.run().await
+    server.run().await?;
+    Ok(())
 }
 ```
+
+## Architectural Patterns
+
+This framework supports two primary architectural patterns for building MCP servers:
+
+1. **Simple (Integrated Transport):** This is the easiest way to get started. The `McpServer` includes a default HTTP transport layer. You can configure and run the server with a single builder chain, as shown in the Quick Start examples below. This is recommended for most use cases.
+
+2. **Advanced (Pluggable Transport):** For more complex scenarios, such as serverless deployments or custom transports, you can use `McpServer::builder()` to create a transport-agnostic configuration object. This object is then passed to a separate transport crate, like `turul-mcp-aws-lambda` or `turul-http-mcp-server`, for execution. This provides maximum flexibility.
+
+See the `turul-http-mcp-server` README for a detailed example of the pluggable transport pattern.
 
 ## Resources
 
@@ -170,9 +166,8 @@ The framework provides powerful resource management with automatic URI template 
 Use `.resource_fn()` to register resources created with the `#[mcp_resource]` macro:
 
 ```rust
-use turul_mcp_derive::mcp_resource;
 use turul_mcp_server::prelude::*;
-use turul_mcp_protocol::resources::ResourceContent;
+use turul_mcp_server::resources::ResourceContent;
 
 // Static resource
 #[mcp_resource(
@@ -229,6 +224,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // - Registers appropriate resource handlers
     // - Extracts template variables from requests
     // - Maps them to function parameters
+    server.run().await?;
     Ok(())
 }
 ```
@@ -239,14 +235,17 @@ You can also register resource instances directly:
 
 ```rust
 use turul_mcp_server::prelude::*;
-use turul_mcp_protocol::resources::*;
-use async_trait::async_trait;
+use turul_mcp_server::resources::ResourceContent;
 
 struct ConfigResource;
 
 #[async_trait]
 impl McpResource for ConfigResource {
-    async fn read(&self, _params: Option<serde_json::Value>) -> McpResult<Vec<ResourceContent>> {
+    async fn read(
+        &self,
+        _params: Option<serde_json::Value>,
+        _session: Option<&SessionContext>,
+    ) -> McpResult<Vec<ResourceContent>> {
         // Custom implementation
         Ok(vec![])
     }
@@ -289,7 +288,6 @@ server.run().await
 
 ```rust
 use turul_mcp_server::prelude::*;
-use turul_mcp_derive::McpTool;
 
 #[derive(McpTool, Clone, Default)]
 #[tool(name = "stateful_counter", description = "Increment session counter")]
@@ -302,15 +300,17 @@ impl StatefulCounter {
     async fn execute(&self, session: Option<SessionContext>) -> McpResult<i32> {
         if let Some(session) = session {
             // Get current counter or start at 0
-        let current: i32 = session.get_typed_state("counter").await.unwrap_or(0);
+            let current: i32 = session.get_typed_state("counter").await.unwrap_or(0);
             let new_count = current + 1;
             
             // Save updated counter
             session.set_typed_state("counter", new_count).await
                 .map_err(|e| format!("Failed to save state: {}", e))?;
             
-            // Send progress notification
-            session.notify_progress("counting", new_count as u64).await;
+            // Report progress to the caller, when it asked for progress
+            session
+                .notify_request_progress_with_message(new_count as f64, None, "counting")
+                .await;
             
             Ok(new_count)
         } else {
@@ -324,15 +324,16 @@ impl StatefulCounter {
 
 ### SSE Streaming
 
-The framework automatically provides SSE endpoints for real-time notifications:
+How the server streams progress and notifications depends on the protocol version:
 
-- **POST** `/mcp` + `Accept: application/json` → JSON responses
-- **GET** `/mcp` + `Accept: text/event-stream` → SSE stream
-- **Session isolation** → Each session gets independent notification channels
+- **MCP 2026-07-28 (default):** `POST /mcp` only. Progress and notifications for a request
+  stream back on that request's response.
+- **MCP 2025-11-25 (workspace checkout only):** `GET /mcp` with `Accept: text/event-stream`
+  also opens a per-session SSE stream.
 
 ```rust
-// Notifications are sent automatically from tools
-session.notify_progress("task-123", 75).await;
+// From inside a tool: progress for this request, then a log message
+session.notify_request_progress_with_message(75.0, Some(100.0), "task-123").await;
 
 session.notify_log(LoggingLevel::Info, serde_json::json!({"message": "Operation completed successfully"}), None, None).await;
 ```

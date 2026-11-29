@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.40] - 2026-11-29
+
+`turul-mcp-server` 0.4.24 → 0.4.25, to republish its crates.io README. `turul-mcp-aws-lambda`
+0.4.16 → 0.4.17, because its server pin moves. There is no code change.
+
+### Changed
+
+- **Getting started needs two dependencies, and the READMEs now say so.** The GitHub README and
+  the `turul-mcp-server` crates.io page told readers to add six crates (`turul-mcp-derive`,
+  `turul-mcp-builders`, `turul-mcp-protocol`, `serde_json`, `async-trait` and the server). That
+  has been unnecessary since 0.4.18: `turul_mcp_server::prelude::*` re-exports every macro, and
+  generated code resolves through the server crate. Both pages now:
+  - start with `cargo new turul-hello` and the two `cargo add`s;
+  - say where the example goes;
+  - end with a `curl` that calls the tool and shows `{"result":8.0}`.
+- **README examples corrected:**
+  - Removed the redundant `use turul_mcp_derive::…` imports.
+  - Replaced three calls to the removed `notify_progress` with `notify_request_progress`.
+  - Fixed two `main`s that did not compile.
+  - Fixed a resource example that never ran its server.
+  - Fixed a manual resource example with the wrong `read` signature.
+  - Removed a comment claiming that `.bind_address("…".parse()?)` does not compile.
+- **The `turul-mcp-server` page describes the default build accurately.** Its feature list no
+  longer advertises sessions on the stateless 2026-07-28 lane. It says the 2025-11-25 server is
+  available from a workspace checkout only.
+
 ## [0.4.39] - 2026-11-29
 
 Every published crate is republished, so that its crate archive carries the licence files
@@ -3553,7 +3579,8 @@ turul-mcp-server = { version = "0.3.27", features = ["sqlite"] }
 - AWS Lambda support
 - 42+ working examples
 
-[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.39...HEAD
+[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.40...HEAD
+[0.4.40]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.39...v0.4.40
 [0.4.39]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.38...v0.4.39
 [0.4.38]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.37...v0.4.38
 [0.4.37]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.36...v0.4.37

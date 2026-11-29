@@ -116,7 +116,7 @@ wiremock.workspace = true
 # Real-server e2e: bilingual client against an in-process 2026 stateless server.
 # Default features (http, sse -> protocol-2026-07-28); no alias-mutex conflict
 # because this crate links the versioned protocol crates directly, not the alias.
-turul-mcp-server = { path = "../turul-mcp-server", version = "0.4.24", features = ["ext-tasks", "ext-skills"] }
+turul-mcp-server = { path = "../turul-mcp-server", version = "0.4.25", features = ["ext-tasks", "ext-skills"] }
 # NOTE: the four-backend Tasks e2e deliberately does NOT live here. It links
 # sqlx and aws-sdk-dynamodb, and an MCP *client* library has no business
 # dev-depending on Postgres and DynamoDB drivers — it also coupled
