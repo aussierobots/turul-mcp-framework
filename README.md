@@ -8,25 +8,33 @@
 </picture>
 
 
-Build [Model Context Protocol (MCP)](https://modelcontextprotocol.io) servers and clients in Rust — from a five-line tool server to serverless AWS Lambda deployments.
+**Expose your Rust application's tools, data and prompts to AI assistants without implementing
+the [Model Context Protocol (MCP)](https://modelcontextprotocol.io) yourself.** Write tools as
+ordinary `async fn`s and let Turul handle schema generation and transport.
 
-Turul gives you the full MCP surface (tools, resources, prompts, completion, notifications, extensions) behind a zero-configuration builder API: annotate a function or derive on a struct, add it to the builder, run. The framework generates the schemas, wires the transport, and keeps you spec-compliant.
+- **Tools from plain Rust.** Put `#[mcp_tool]` on an `async fn`, or derive `McpTool` on a
+  struct. Schemas and method names come from your types.
+- **Resources and prompts.** Serve data with `#[mcp_resource]` or `#[derive(McpResource)]`, and
+  prompt templates with `#[derive(McpPrompt)]` or the builders.
+- **MCP 2026-07-28 by default.** This is stateless Streamable HTTP. 2025-11-25 is an opt-in
+  feature, built from a workspace checkout.
+- **Deploy as a standalone HTTP server or on AWS Lambda,** with streaming responses.
+- **A client too.** It negotiates 2026-07-28 or 2025-11-25 per connection and builds for
+  `wasm32` browser apps.
+- **Production pieces built in:**
+  - an OAuth 2.1 resource server;
+  - `Origin` checks against DNS rebinding;
+  - storage on SQLite, PostgreSQL or DynamoDB, for Tasks-extension tasks and for 2025-11-25
+    sessions.
+- **Opt-in MCP extensions:** Tasks, MCP Apps, Skills and Server Cards.
+
+Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
 The default build targets **MCP 2026-07-28**, the current specification. The previous spec, **2025-11-25**, remains buildable as an opt-in lane (`--no-default-features --features protocol-2025-11-25`) from a workspace checkout only — **not supported from crates.io**: the published 2025-11-25 crates resolve `turul-rpc` 0.1 while the 0.4 crates use 0.2, so enabling the feature on a published `0.4.x` crate fails to compile.
 
 **A server speaks one spec or the other — never both at once.** The two protocol features are mutually exclusive at compile time, so a given server binary is either 2026-07-28 *or* 2025-11-25. The **client** is different: it links both and negotiates per connection. See [Single-era servers](#single-era-servers-not-dual-era) for what that means for clients trying to reach you.
 
 > **Pre-1.0 (0.4.x):** production-shaped — comprehensive test coverage, zero-warning gates — but public APIs may still change before 1.0.0.
-
-## ✨ Key Highlights
-
-- **🏗️ 17 Framework Crates**: Complete MCP ecosystem with core framework, client library, task storage, serverless support, and opt-in protocol extensions (Tasks, Apps)
-- **📚 Comprehensive Examples**: Real-world business applications and framework demonstrations (most build on the 2026-07-28 default lane; a 2025-11-25 regression set is pinned to the opt-in, and client-using examples are built by explicit CI steps — see EXAMPLES.md)
-- **🧪 Framework-Native Test Suite**: Core framework tests, SessionContext integration tests, and framework-native integration tests
-- **⚡ Multiple Development Patterns**: Derive macros, function attributes, declarative macros, and manual implementation
-- **🌐 Transport Flexibility**: Streamable HTTP via StreamableHttpHandler with SSE streaming (stdio planned)
-- **☁️ Serverless Support**: AWS Lambda integration with streaming responses and SQS event processing
-- **🔧 Development Features**: Session management, real-time notifications, performance monitoring, and UUID v7 support
 
 ## 🚀 Quick Start
 
@@ -1250,7 +1258,9 @@ transport is deprecated upstream, SEP-2596).
 
 ## 📝 License
 
-This project is licensed under the MIT OR Apache-2.0 License - see the LICENSE files for details.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in this project, as defined in the Apache-2.0 license, is dual-licensed as above, without any additional terms or conditions.
 
 ## 🙏 Acknowledgments
 

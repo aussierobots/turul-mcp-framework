@@ -6,6 +6,14 @@
 //! This crate is the entry point: it re-exports the macros and everything a
 //! server needs, so most projects depend on it and `tokio` alone.
 //!
+//! - Tools from `#[mcp_tool]` functions or `#[derive(McpTool)]` structs; resources and prompts
+//!   from their own macros, derives or builders.
+//! - MCP 2026-07-28 Streamable HTTP by default, with server-sent progress and notifications.
+//! - An OAuth 2.1 resource server, and `Origin` checks against DNS rebinding.
+//! - Storage in memory, SQLite, PostgreSQL or DynamoDB, for Tasks-extension tasks and for
+//!   sessions on the 2025-11-25 lane.
+//! - Opt-in MCP extensions: Tasks, MCP Apps, Skills and Server Cards.
+//!
 //! # Example
 //!
 //! ```toml
@@ -89,6 +97,11 @@
 //! - [`turul-mcp-aws-lambda`](https://docs.rs/turul-mcp-aws-lambda) to run on AWS Lambda
 //! - [`turul-mcp-client`](https://docs.rs/turul-mcp-client) to call MCP servers
 //! - [Examples](https://github.com/aussierobots/turul-mcp-framework/tree/main/examples)
+//!
+//! # License
+//!
+//! Licensed under either of [Apache License, Version 2.0](https://github.com/aussierobots/turul-mcp-framework/blob/main/LICENSE-APACHE)
+//! or [MIT license](https://github.com/aussierobots/turul-mcp-framework/blob/main/LICENSE-MIT), at your option.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 extern crate self as turul_mcp_server;
