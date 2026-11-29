@@ -275,7 +275,7 @@ turul-mcp-session-storage = { version = "0.4.5", path = "crates/turul-mcp-sessio
 turul-mcp-task-storage = { version = "0.4.4", path = "crates/turul-mcp-task-storage" }
 turul-mcp-server-state-storage = { version = "0.4.5", path = "crates/turul-mcp-server-state-storage" }
 turul-http-mcp-server = { version = "0.4.17", path = "crates/turul-http-mcp-server" }
-turul-mcp-server = { version = "0.4.24", path = "crates/turul-mcp-server" }
+turul-mcp-server = { version = "0.4.25", path = "crates/turul-mcp-server" }
 turul-mcp-derive = { version = "0.4.12", path = "crates/turul-mcp-derive" }
 turul-mcp-client = { version = "0.4.21", path = "crates/turul-mcp-client" }
 turul-mcp-ext-apps = { version = "0.1.7", path = "crates/turul-mcp-ext-apps" }
@@ -283,7 +283,7 @@ turul-mcp-ext-server-card = { version = "0.1.2", path = "crates/turul-mcp-ext-se
 turul-mcp-ext-skills = { version = "0.1.6", path = "crates/turul-mcp-ext-skills" }
 turul-mcp-ext-tasks = { version = "0.1.12", path = "crates/turul-mcp-ext-tasks" }
 turul-mcp-builders = { version = "0.4.7", path = "crates/turul-mcp-builders" }
-turul-mcp-aws-lambda = { version = "0.4.16", path = "crates/turul-mcp-aws-lambda" }
+turul-mcp-aws-lambda = { version = "0.4.17", path = "crates/turul-mcp-aws-lambda" }
 turul-mcp-oauth = { version = "0.4.8", path = "crates/turul-mcp-oauth" }
 
 # Additional dependencies for examples and tests

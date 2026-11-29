@@ -30,37 +30,34 @@ ordinary `async fn`s and let Turul handle schema generation and transport.
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-The default build targets **MCP 2026-07-28**, the current specification. The previous spec, **2025-11-25**, remains buildable as an opt-in lane (`--no-default-features --features protocol-2025-11-25`) from a workspace checkout only — **not supported from crates.io**: the published 2025-11-25 crates resolve `turul-rpc` 0.1 while the 0.4 crates use 0.2, so enabling the feature on a published `0.4.x` crate fails to compile.
-
-**A server speaks one spec or the other — never both at once.** The two protocol features are mutually exclusive at compile time, so a given server binary is either 2026-07-28 *or* 2025-11-25. The **client** is different: it links both and negotiates per connection. See [Single-era servers](#single-era-servers-not-dual-era) for what that means for clients trying to reach you.
+Targets MCP 2026-07-28. The older 2025-11-25 spec is an opt-in built from a workspace checkout;
+see [The MCP 2026-07-28 specification](#the-mcp-2026-07-28-specification).
 
 > **Pre-1.0 (0.4.x):** production-shaped — comprehensive test coverage, zero-warning gates — but public APIs may still change before 1.0.0.
 
 ## 🚀 Quick Start
 
-### Dependencies
+### Setup
 
-> **The macros need six crates, not two.** `#[mcp_tool]` and `#[derive(McpTool)]`
-> expand to code that names `serde_json`, `async_trait`, `turul_mcp_builders` and
-> `turul_mcp_protocol` directly. Generated code is compiled in **your** crate, so
-> those names resolve against **your** dependency list — all four must be your
-> direct dependencies alongside the two obvious ones. Omit them and you get a wall
-> of `E0433 cannot find module or crate …` plus unsatisfied `Has*` trait bounds
-> pointing at macro-generated code.
->
-> This is how the framework works, not a defect: all 33 macro-using examples in
-> this repo declare the same six. The list below is simply what those examples
-> already do.
+Create a project and add the two dependencies it needs:
 
 ```bash
-cargo add turul-mcp-server turul-mcp-derive turul-mcp-builders turul-mcp-protocol serde_json async-trait
-cargo add tokio --features macros,rt-multi-thread
+cargo new turul-hello
+cd turul-hello
+cargo add turul-mcp-server
+cargo add tokio --features full
 ```
+
+`use turul_mcp_server::prelude::*;` brings in `McpServer`, `McpResult`, `SessionContext` and
+every macro (`#[mcp_tool]`, `#[derive(McpTool)]`, `#[mcp_resource]`, and the rest). The macros
+need no other crate. Add `serde_json` (`cargo add serde_json`) when your own code builds JSON,
+as the resource and builder examples below do.
 
 ### 1. Function Macros (Simplest - Recommended)
 
+Put this in `src/main.rs`:
+
 ```rust
-use turul_mcp_derive::mcp_tool;
 use turul_mcp_server::prelude::*;
 
 #[mcp_tool(name = "add", description = "Add two numbers")]
@@ -68,21 +65,16 @@ async fn add(
     #[param(description = "First number")] a: f64,
     #[param(description = "Second number")] b: f64,
 ) -> McpResult<f64> {
-    Ok(a + b)  // Function macro wraps as {"result": 8.0} (override with output_field)
+    Ok(a + b)  // Returned to the client as {"result": 8.0}
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Bind the address through a typed `let` — inlining `.parse()?` into
-    // `.bind_address(...)` makes `?` resolve against McpError, which has no
-    // `From<AddrParseError>`, and fails to compile.
-    let bind_address: std::net::SocketAddr = "127.0.0.1:8641".parse()?;
-
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool_fn(add)  // Use function name directly
-        .bind_address(bind_address)
+        .bind_address("127.0.0.1:8641".parse()?)
         .build()?;
 
     server.run().await?;  // `run()` yields Result<(), McpError>, so `?` then Ok(())
@@ -90,10 +82,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+**Try it.** Start the server with `cargo run`, then in another terminal ask it what it offers
+and call the tool:
+
+```bash
+curl -sS http://127.0.0.1:8641/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+
+curl -sS http://127.0.0.1:8641/mcp \
+  -H 'Content-Type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: add' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"add","arguments":{"a":5,"b":3},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+The second call returns `"structuredContent":{"result":8.0}`. MCP 2026-07-28 requires the
+`Mcp-Method` header (and `Mcp-Name` on `tools/call`); a request without it gets error `-32020`.
+An MCP client library sets these for you.
+
 ### 2. Derive Macros (Struct-Based)
 
 ```rust
-use turul_mcp_derive::McpTool;
 use turul_mcp_server::prelude::*;
 
 #[derive(McpTool, Clone)]
@@ -127,13 +140,11 @@ impl Calculator {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let bind_address: std::net::SocketAddr = "127.0.0.1:8642".parse()?;  // Different port
-
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool(Calculator { a: 0.0, b: 0.0, operation: "+".to_string() })
-        .bind_address(bind_address)
+        .bind_address("127.0.0.1:8642".parse()?)  // Different port
         .build()?;
 
     server.run().await?;
@@ -146,9 +157,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 Create resources that provide data and files using the `.resource_fn()` method:
 
 ```rust
-use turul_mcp_derive::mcp_resource;
 use turul_mcp_server::prelude::*;
-use turul_mcp_protocol::resources::ResourceContent;
+use turul_mcp_server::resources::ResourceContent;
 
 // Static resource
 #[mcp_resource(
@@ -191,14 +201,12 @@ async fn get_user_profile(user_id: String) -> McpResult<Vec<ResourceContent>> {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let bind_address: std::net::SocketAddr = "127.0.0.1:8643".parse()?;  // Different port
-
     let server = McpServer::builder()
         .name("resource-server")
         .version("1.0.0")
         .resource_fn(get_config)       // Static resource
         .resource_fn(get_user_profile) // Template: file:///users/{user_id}.json
-        .bind_address(bind_address)
+        .bind_address("127.0.0.1:8643".parse()?)  // Different port
         .build()?;
 
     server.run().await?;
@@ -213,6 +221,10 @@ The framework automatically:
 - Registers appropriate resource handlers
 
 ## The MCP 2026-07-28 specification
+
+The previous spec, **2025-11-25**, remains buildable as an opt-in lane (`--no-default-features --features protocol-2025-11-25`) from a workspace checkout only — **not supported from crates.io**: the published 2025-11-25 crates resolve `turul-rpc` 0.1 while the 0.4 crates use 0.2, so enabling the feature on a published `0.4.x` crate fails to compile.
+
+**A server speaks one spec or the other — never both at once.** The two protocol features are mutually exclusive at compile time, so a given server binary is either 2026-07-28 *or* 2025-11-25. The **client** is different: it links both and negotiates per connection. See [Single-era servers](#single-era-servers-not-dual-era) for what that means for clients trying to reach you.
 
 The default build targets MCP 2026-07-28, the current specification — a **stateless
 rewrite** of the protocol with several core methods removed. New to MCP? You can skim
@@ -324,8 +336,8 @@ single-era.
 ### Quick Start - Verify Everything Works
 
 ```bash
-# 1. Build the framework
-cargo build --workspace
+# 1. Build the framework (the default, 2026-07-28 lane)
+cargo build
 
 # 2. Run compliance tests
 cargo test -p turul-mcp-framework-integration-tests --test compliance
@@ -616,6 +628,8 @@ Architecture decision records:
 ### Fine-Grained Trait Architecture
 **Modern composable design pattern for all MCP areas:**
 
+*This path uses the underlying crates directly: `cargo add turul-mcp-builders turul-mcp-protocol async-trait serde_json`.*
+
 ```rust
 use turul_mcp_builders::prelude::*;  // Framework traits + builders
 use turul_mcp_protocol::{ToolSchema, ToolResult, schema::JsonSchema, McpResult};
@@ -821,7 +835,6 @@ cargo test -p turul-mcp-framework-integration-tests --test compliance
 ```rust
 // ✅ CORRECT: Framework integration test
 use turul_mcp_server::prelude::*;
-use turul_mcp_derive::McpTool;
 
 #[derive(McpTool, Default)]
 #[tool(name = "calculator", description = "Add numbers")]
@@ -895,7 +908,7 @@ session.set_typed_state("counter", &42i32).await.unwrap();
     assert_eq!(value, 42);
     
     // Progress notifications work
-    session.notify_progress("processing", 50).await;
+    session.notify_request_progress(50.0, Some(100.0)).await;
     
     // Tool execution with session context
     let tool = Calculator { a: 1.0, b: 2.0 };
@@ -916,7 +929,6 @@ session.set_typed_state("counter", &42i32).await.unwrap();
 **Best for:** Quick development, natural syntax, minimal boilerplate
 
 ```rust
-use turul_mcp_derive::mcp_tool;
 use turul_mcp_server::prelude::*;
 
 #[mcp_tool(name = "weather", description = "Get weather information")]
@@ -940,7 +952,6 @@ let server = McpServer::builder()
 **Best for:** Complex tools, organized codebases, multiple related functions
 
 ```rust
-use turul_mcp_derive::McpTool;
 use turul_mcp_server::prelude::*;
 
 #[derive(McpTool, Clone)]
@@ -964,7 +975,9 @@ impl FileManager {
             "read" => Ok(format!("Reading file: {}", self.path)),
             "delete" => {
                 if let Some(session) = session {
-                    session.notify_progress(&format!("Deleting {}", self.path), 100).await;
+                    session
+                        .notify_request_progress_with_message(100.0, Some(100.0), format!("Deleting {}", self.path))
+                        .await;
                 }
                 Ok(format!("Deleted file: {}", self.path))
             },
@@ -1018,6 +1031,8 @@ let server = McpServer::builder()
 
 ### 4. Manual Implementation (Maximum Control)
 **Best for:** Performance optimization, custom behavior
+
+*This path uses the underlying crates directly: `cargo add turul-mcp-builders turul-mcp-protocol async-trait serde_json`.*
 
 ```rust
 use turul_mcp_server::prelude::*;  // Re-exports builders prelude + framework traits
