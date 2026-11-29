@@ -5,6 +5,12 @@
 //! per connection. To build a server rather than call one, use
 //! [`turul-mcp-server`](https://docs.rs/turul-mcp-server).
 //!
+//! - One `McpClient` for tools, resources, prompts, completion and subscriptions.
+//! - Per-connection spec negotiation, with no silent downgrade on an HTTP or auth failure.
+//! - Streamable HTTP, with per-request progress and an SSE event stream.
+//! - Opt-in OAuth Client Credentials for machine-to-machine tokens.
+//! - Builds for `wasm32-unknown-unknown` (browser or Node) on the 2026-07-28 lane.
+//!
 //! # Example
 //!
 //! ```toml
@@ -58,6 +64,11 @@
 //! - [`transport`] for transports
 //! - [`turul-mcp-server`](https://docs.rs/turul-mcp-server) to build servers
 //! - [Examples](https://github.com/aussierobots/turul-mcp-framework/tree/main/examples)
+//!
+//! # License
+//!
+//! Licensed under either of [Apache License, Version 2.0](https://github.com/aussierobots/turul-mcp-framework/blob/main/LICENSE-APACHE)
+//! or [MIT license](https://github.com/aussierobots/turul-mcp-framework/blob/main/LICENSE-MIT), at your option.
 
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // Spec-coexistence features are mutually exclusive. Bilingual (default) links

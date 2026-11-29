@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.39] - 2026-11-29
+
+Versions:
+- `turul-mcp-server` 0.4.23 → 0.4.24 and `turul-mcp-client` 0.4.20 → 0.4.21, for their docs.
+- `turul-mcp-aws-lambda` 0.4.15 → 0.4.16, because its server pin moves.
+
+### Added
+
+- **Licence files.** `LICENSE-MIT` and `LICENSE-APACHE` are at the repository root, matching the
+  `MIT OR Apache-2.0` the manifests already declare, so GitHub now detects the licence. Each
+  published crate links them, so its next release carries both files in the crate archive. The
+  README's licence section had pointed at files that did not exist; it now links them.
+
+### Changed
+
+- **The README opens with the problem it solves.** It now leads with one sentence and six
+  feature lines, replacing the older "Key Highlights" list, which was partly stale.
+- **docs.rs front pages.** The `turul-mcp-server` and `turul-mcp-client` crate docs list what
+  each crate provides before the example, and end with a License section.
+
 ## [0.4.38] - 2026-11-21
 
 `turul-mcp-ext-tasks` 0.1.10 → 0.1.11. These are republished only because their dependency
@@ -3511,7 +3531,8 @@ turul-mcp-server = { version = "0.3.27", features = ["sqlite"] }
 - AWS Lambda support
 - 42+ working examples
 
-[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.38...HEAD
+[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.39...HEAD
+[0.4.39]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.38...v0.4.39
 [0.4.38]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.37...v0.4.38
 [0.4.37]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.36...v0.4.37
 [0.4.36]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.35...v0.4.36
