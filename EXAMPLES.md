@@ -91,9 +91,11 @@ the point: compare `tools/list` and `tools/call` output across all four.
 
 | Example | Lane | Port | Demonstrates |
 |---|---|---|---|
-| **simple-sqlite-session** | 2026-07-28 | 8061 | File-backed session storage; durability is visible as an accumulating row count across restarts |
-| **simple-postgres-session** | 2026-07-28 | 8060 | PostgreSQL-backed storage — needs a running database |
-| **simple-dynamodb-session** | 2026-07-28 | 8062 | DynamoDB-backed storage — needs AWS credentials |
+| **simple-sqlite-session** | 2025-11-25 (pinned) | 8061 | File-backed session storage; durability is visible as an accumulating row count across restarts |
+| **simple-postgres-session** | 2025-11-25 (pinned) | 8060 | PostgreSQL-backed storage — needs a running database |
+| **simple-dynamodb-session** | 2025-11-25 (pinned) | 8062 | DynamoDB-backed storage — needs AWS credentials |
+
+The 2026-07-28 build has no sessions and does not use session storage.
 
 Each ships `*-setup` / `*-teardown` bins alongside the server; `default-run`
 points at the server, so a bare `cargo run -p simple-sqlite-session` works.

@@ -7,7 +7,7 @@
 use async_trait::async_trait;
 use serde_json::Value;
 use std::sync::Arc;
-use turul_mcp_session_storage::{BoxedSessionStorage, SessionView};
+use turul_mcp_session_storage::{BoxedSessionStorage, METADATA_KEY_PREFIX, SessionView};
 
 /// Implements `SessionView` on top of `BoxedSessionStorage`.
 ///
@@ -98,7 +98,7 @@ impl SessionView for StorageBackedSessionView {
     async fn get_metadata(&self, key: &str) -> Result<Option<Value>, String> {
         // Metadata is stored in session.metadata with __meta__: prefix for consistency
         // with turul-mcp-server's SessionContext pattern
-        let prefixed_key = format!("__meta__:{}", key);
+        let prefixed_key = format!("{METADATA_KEY_PREFIX}{key}");
 
         let session = self
             .storage
@@ -111,7 +111,7 @@ impl SessionView for StorageBackedSessionView {
 
     async fn set_metadata(&self, key: &str, value: Value) -> Result<(), String> {
         // Metadata is stored in session.metadata with __meta__: prefix
-        let prefixed_key = format!("__meta__:{}", key);
+        let prefixed_key = format!("{METADATA_KEY_PREFIX}{key}");
 
         let mut session = self
             .storage
@@ -128,6 +128,63 @@ impl SessionView for StorageBackedSessionView {
             .update_session(session)
             .await
             .map_err(|e| format!("Failed to update session: {}", e))
+    }
+}
+
+/// The `SessionView` of one request on 2026-07-28. State and metadata are held
+/// in memory, in the form the handler's context reads them.
+#[cfg(feature = "protocol-2026-07-28")]
+pub(crate) struct RequestScopedSessionView {
+    session_id: String,
+    state: std::sync::Mutex<serde_json::Map<String, Value>>,
+}
+
+#[cfg(feature = "protocol-2026-07-28")]
+impl RequestScopedSessionView {
+    pub(crate) fn new(session_id: String) -> Self {
+        Self {
+            session_id,
+            state: Default::default(),
+        }
+    }
+
+    /// The state written through this view, metadata under its prefix.
+    pub(crate) fn into_state(self) -> serde_json::Map<String, Value> {
+        self.state
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, serde_json::Map<String, Value>> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+#[cfg(feature = "protocol-2026-07-28")]
+#[async_trait]
+impl SessionView for RequestScopedSessionView {
+    fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    async fn get_state(&self, key: &str) -> Result<Option<Value>, String> {
+        Ok(self.state().get(key).cloned())
+    }
+
+    async fn set_state(&self, key: &str, value: Value) -> Result<(), String> {
+        self.state().insert(key.to_string(), value);
+        Ok(())
+    }
+
+    async fn get_metadata(&self, key: &str) -> Result<Option<Value>, String> {
+        self.get_state(&format!("{METADATA_KEY_PREFIX}{key}")).await
+    }
+
+    async fn set_metadata(&self, key: &str, value: Value) -> Result<(), String> {
+        self.set_state(&format!("{METADATA_KEY_PREFIX}{key}"), value)
+            .await
     }
 }
 

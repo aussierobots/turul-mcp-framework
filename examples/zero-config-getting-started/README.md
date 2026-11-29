@@ -105,4 +105,4 @@ curl -X POST http://127.0.0.1:8641/mcp \
 1. **Add More Tools**: Use `#[derive(McpTool)]` on any struct.
 2. **Add Resources**: Use the `#[mcp_resource]` macro to serve data and files.
 3. **Stream Notifications**: Send `Accept: text/event-stream` with a `progressToken` to watch request-scoped progress (see `notification-server`).
-4. **Go Durable**: Persistent app-state backends are demonstrated in `simple-sqlite-session` / `simple-postgres-session` / `simple-dynamodb-session`.
+4. **Go Durable**: On 2026-07-28, keep application state in your own database. Session storage backends belong to 2025-11-25: see `simple-sqlite-session` / `simple-postgres-session` / `simple-dynamodb-session`.

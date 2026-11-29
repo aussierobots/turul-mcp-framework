@@ -50,7 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             info!("");
             info!("🎉 Setup complete! You can now run the MCP server:");
             info!(
-                "  DATABASE_URL='{}' cargo run --bin simple-postgres-session",
+                "  DATABASE_URL='{}' cargo run -p simple-postgres-session --bin simple-postgres-session",
                 mask_password(&database_url)
             );
             storage

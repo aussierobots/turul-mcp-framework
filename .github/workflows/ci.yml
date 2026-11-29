@@ -10,7 +10,7 @@ name: CI
 # omits only the three that need a toolchain, network or wall clock a runner
 # should not spend. Measured 2026-08-02, counting commands (local -> hosted):
 #   fmt          1  -> 1   parity
-#   default-2026 30 -> 30  parity
+#   default-2026 31 -> 31  parity
 #   opt-in-2025  36 -> 36  parity
 #   mutex/docs         parity
 #   wasm         9  -> 9   parity (Node and headless Firefox)
@@ -87,6 +87,8 @@ jobs:
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28 --test stateless_2026_http_surface
       - name: 2026 subscriptions/listen (ack-first, filtered delivery)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28 --test subscriptions_listen_2026
+      - name: 2026 no session storage (request, broadcast and cleanup paths)
+        run: cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28,dynamic-tools --test no_session_storage_2026
       - name: 2026 request-metadata headers (Mcp-Method/Mcp-Name, -32020/-32022)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28 --test mcp_headers_2026
       - name: 2026 unknown-method mapping (404 + -32601)
@@ -152,7 +154,7 @@ jobs:
       - name: Server Cards (experimental, opt-in feature)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-server-card --test server_card_2026
       - name: Lambda routes with dynamic-tools
-        run: cargo test -p turul-mcp-aws-lambda --features dynamic-tools --lib
+        run: AWS_ENDPOINT_URL_DYNAMODB=http://127.0.0.1:9 cargo test -p turul-mcp-aws-lambda --features dynamic-tools,dynamodb --lib
       - name: Extension crates standalone
         run: cargo test -p turul-mcp-ext-tasks -p turul-mcp-ext-apps -p turul-mcp-ext-skills -p turul-mcp-ext-server-card
       # Postgres and DynamoDB Local, provisioned WITHOUT docker so CI and the
@@ -229,6 +231,7 @@ jobs:
             -p logging-test-client -p logging-test-server -p prompts-test-server \
             -p resource-test-server -p roots-server -p sampling-server \
             -p session-aware-resource-server \
+            -p simple-dynamodb-session -p simple-postgres-session -p simple-sqlite-session \
             -p stateful-server -p tasks-e2e-inmemory-client -p tasks-e2e-inmemory-server \
             -p tools-test-server
       - name: 2025-11-25 regression E2E (real servers)

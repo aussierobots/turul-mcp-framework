@@ -33,8 +33,8 @@ cleanup() {
 trap cleanup EXIT
 
 # Wait for the Lambda Runtime API emulator to actually accept requests.
-# A 200 or the known DynamoDB-unavailable 500 both mean the handler booted;
-# any other outcome (000, cold-start still compiling) keeps polling.
+# A JSON-RPC answer means the handler booted; any other outcome (000, cold
+# start still compiling) keeps polling.
 echo "⏳ Waiting for Lambda to initialize..."
 ready=0
 LAST_BODY=""
@@ -55,18 +55,6 @@ if [ "$ready" -ne 1 ]; then
     echo "❌ Lambda emulator never answered server/discover"
     tail -40 /tmp/lambda-middleware.log
     exit 1
-fi
-
-DYNAMODB_UNAVAILABLE=0
-if echo "$LAST_BODY" | jq -e '.error.message == "Failed to create session"' > /dev/null 2>&1; then
-    DYNAMODB_UNAVAILABLE=1
-fi
-
-if [ "$DYNAMODB_UNAVAILABLE" = "1" ]; then
-    echo "⚠️  SKIPPED: DynamoDB unavailable in this environment (real AWS/local DynamoDB required)"
-    echo "This example needs a live 'mcp-sessions' DynamoDB table even for server/discover;"
-    echo "only the build (see test_lambda_middleware.sh) and cargo-lambda boot are verified here."
-    exit 0
 fi
 
 # Test 1: server/discover with a valid API key. The auth middleware gates
@@ -100,9 +88,7 @@ fi
 
 echo ""
 
-# Test 2: tools/list without API key (should fail with -32001). The auth
-# middleware runs before session/DynamoDB access, so this is reachable even
-# without a real DynamoDB table.
+# Test 2: tools/list without API key (should fail with -32001).
 echo "📋 Test 2: tools/list without API key (should fail with -32001)"
 TOOLS_RESPONSE=$(mcp2026_request "$URL" "tools/list" "" '{}')
 
@@ -119,11 +105,7 @@ fi
 
 echo ""
 
-# Test 3: tools/list with valid API key. Past the auth gate this touches
-# DynamoDB for its per-request context — without a real table/local
-# DynamoDB this fails with "Failed to create session" and we skip rather
-# than fail, matching the external-dependency skip used for the other
-# storage-backend examples.
+# Test 3: tools/list with valid API key.
 echo "📋 Test 3: tools/list with valid API key (should succeed)"
 body=$(jq -n --argjson meta "$(mcp2026_meta)" '{jsonrpc:"2.0", id:1, method:"tools/list", params:{_meta:$meta}}')
 TOOLS_AUTH_RESPONSE=$(curl -s -X POST "$URL" \
@@ -139,8 +121,6 @@ ERROR_MSG=$(echo "$TOOLS_AUTH_RESPONSE" | jq -r '.error.message // empty')
 
 if [ "$HAS_TOOLS" != "ERROR" ] && [ "$HAS_TOOLS" != "null" ]; then
     echo "✅ tools/list succeeded with valid API key"
-elif [ "$ERROR_MSG" = "Failed to create session" ]; then
-    echo "⚠️  SKIPPED: DynamoDB unavailable in this environment (real AWS/local DynamoDB required)"
 else
     echo "❌ tools/list failed: $ERROR_MSG"
     exit 1

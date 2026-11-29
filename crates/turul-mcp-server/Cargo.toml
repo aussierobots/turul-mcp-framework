@@ -1,6 +1,6 @@
 [package]
 name = "turul-mcp-server"
-version = "0.4.25"
+version = "0.4.26"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -11,7 +11,8 @@ readme = "README.md"
 documentation = "https://docs.rs/turul-mcp-server"
 keywords.workspace = true
 categories = ["network-programming"]
-
+# Includes a test backend from a sibling crate, which a published archive lacks.
+exclude = ["tests/no_session_storage_2026.rs"]
 
 [package.metadata.docs.rs]
 # Build the opt-in features too, so their API appears on docs.rs.
@@ -47,15 +48,15 @@ bytes = { workspace = true, optional = true }
 # Framework dependencies
 turul-rpc = { workspace = true, features = ["async"] }
 turul-mcp-protocol = { path = "../turul-mcp-protocol", version = "0.4.5", default-features = false }
-turul-mcp-session-storage = { path = "../turul-mcp-session-storage", version = "0.4.5", default-features = false }
+turul-mcp-session-storage = { path = "../turul-mcp-session-storage", version = "0.4.6", default-features = false }
 turul-mcp-builders = { path = "../turul-mcp-builders", version = "0.4.7", default-features = false }
 turul-mcp-derive = { path = "../turul-mcp-derive", version = "0.4.12", default-features = false }
 # 2026-07-28 lane only: tools/list inputSchema validation.
 turul-mcp-schema-validation = { workspace = true, optional = true }
 # ext-tasks only: binds a task to the OAuth `sub` claim.
-turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.8", default-features = false, optional = true }
+turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.9", default-features = false, optional = true }
 turul-mcp-task-storage = { path = "../turul-mcp-task-storage", version = "0.4.4", default-features = false, optional = true }
-turul-http-mcp-server = { path = "../turul-http-mcp-server", version = "0.4.17", default-features = false, optional = true }
+turul-http-mcp-server = { path = "../turul-http-mcp-server", version = "0.4.18", default-features = false, optional = true }
 turul-mcp-server-state-storage = {workspace = true, optional = true}
 
 # Runtime utilities for task cancellation
@@ -78,7 +79,7 @@ urlencoding.workspace = true
 
 [dev-dependencies]
 # tests/oauth_2026.rs wires the resource server without the ext-tasks feature.
-turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.8", default-features = false }
+turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.9", default-features = false }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 # Protocol feature comes from the server's own normal-dep forwarding; the dev-dep
 # must not also pull a default (protocol-2025-11-25), or the alias sees both specs.

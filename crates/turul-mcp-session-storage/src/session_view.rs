@@ -5,6 +5,15 @@
 use async_trait::async_trait;
 use serde_json::Value;
 
+/// Prefix under which [`SessionView`] metadata is kept among state keys.
+pub const METADATA_KEY_PREFIX: &str = "__meta__:";
+
+/// Request-extension key under which the 2026-07-28 HTTP transport hands the
+/// request's state, as a JSON object, to the server that builds its context.
+/// The transport sets it after middleware has run, replacing any other value,
+/// and the server removes it.
+pub const REQUEST_STATE_EXTENSION: &str = "turul:request-state";
+
 /// Provides middleware a read-write view of session state.
 ///
 /// The view hides the full `SessionContext` implementation details.

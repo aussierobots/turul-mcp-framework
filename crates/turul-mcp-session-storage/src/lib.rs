@@ -60,7 +60,7 @@ mod traits;
 pub use traits::*;
 
 mod session_view;
-pub use session_view::SessionView;
+pub use session_view::{METADATA_KEY_PREFIX, REQUEST_STATE_EXTENSION, SessionView};
 
 // Implementations
 pub mod in_memory;

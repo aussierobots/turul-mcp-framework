@@ -82,7 +82,7 @@ impl WhoamiTool {
 static HANDLER: OnceCell<turul_mcp_aws_lambda::LambdaMcpHandler> = OnceCell::const_new();
 
 async fn create_handler() -> Result<turul_mcp_aws_lambda::LambdaMcpHandler, Error> {
-    // production_config() = DynamoDB sessions + env-based CORS
+    // production_config() = env-based CORS (plus DynamoDB sessions on 2025-11-25)
     let server = LambdaMcpServerBuilder::new()
         .name("production-lambda")
         .version("1.0.0")

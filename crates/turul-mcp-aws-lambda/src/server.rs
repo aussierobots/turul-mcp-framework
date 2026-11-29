@@ -95,6 +95,7 @@ impl LambdaMcpServer {
         let parts = self.core.transport_parts();
 
         // Start session cleanup task (same as the HTTP server)
+        #[cfg(feature = "protocol-2025-11-25")]
         let _cleanup_task = parts.session_manager.clone().start_cleanup_task();
 
         // Sync tool registry with shared storage on cold start (coordination mode only)
@@ -157,6 +158,27 @@ impl LambdaMcpServer {
                         .await
                         .map(|_| ())
                         .map_err(|e| e.to_string())
+                }
+
+                #[cfg(feature = "protocol-2026-07-28")]
+                async fn dispatch_to_subscribers(
+                    &self,
+                    event_type: String,
+                    data: serde_json::Value,
+                ) -> std::result::Result<(), String> {
+                    let failed = self
+                        .stream_manager
+                        .broadcast_to_all_sessions(event_type, data)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    if failed.is_empty() {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "delivery failed for streams: {}",
+                            failed.join(", ")
+                        ))
+                    }
                 }
             }
 

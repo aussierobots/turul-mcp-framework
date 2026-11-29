@@ -33,6 +33,8 @@ gate_default() {
     cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28 --test stateless_2026_http_surface
   run "2026 subscriptions/listen (ack-first, filtered delivery)" \
     cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28 --test subscriptions_listen_2026
+  run "2026 no session storage (request, broadcast and cleanup paths)" \
+    cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28,dynamic-tools --test no_session_storage_2026
   run "2026 request-metadata headers (Mcp-Method/Mcp-Name, -32020/-32022)" \
     cargo test -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28 --test mcp_headers_2026
   run "2026 unknown-method mapping (404 + -32601)" \
@@ -74,7 +76,7 @@ gate_default() {
   run "OAuth Client Credentials client (opt-in feature)" cargo test -p turul-mcp-client --features oauth-client-credentials --lib --test oauth_client_credentials
   run "OAuth Client Credentials clippy" cargo clippy -p turul-mcp-client --features oauth-client-credentials --all-targets -- -D warnings
   run "Server Cards (experimental, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-server-card --test server_card_2026
-  run "lambda routes with dynamic-tools (route before tool-change check)" cargo test -p turul-mcp-aws-lambda --features dynamic-tools --lib
+  run "lambda routes with dynamic-tools (route before tool-change check)" env AWS_ENDPOINT_URL_DYNAMODB=http://127.0.0.1:9 cargo test -p turul-mcp-aws-lambda --features dynamic-tools,dynamodb --lib
   run "ext crates standalone" cargo test -p turul-mcp-ext-tasks -p turul-mcp-ext-apps -p turul-mcp-ext-skills -p turul-mcp-ext-server-card
   # The Tasks client e2e is NOT run here: it needs Postgres and DynamoDB Local,
   # which only the backends script provisions. Running it bare passed for as
@@ -124,6 +126,7 @@ gate_opt_in_2025() {
     -p logging-test-client -p logging-test-server -p prompts-test-server \
     -p resource-test-server -p roots-server -p sampling-server \
     -p session-aware-resource-server \
+    -p simple-dynamodb-session -p simple-postgres-session -p simple-sqlite-session \
     -p stateful-server -p tasks-e2e-inmemory-client -p tasks-e2e-inmemory-server \
     -p tools-test-server
   run "tools E2E"       cargo test -p mcp-tools-tests
@@ -244,9 +247,7 @@ gate_examples() {
   run "example: Lambda auth middleware (cargo-lambda build)" \
     ./scripts/test_lambda_middleware.sh
   # middleware-auth-lambda: cargo-lambda watch, real Lambda Runtime API
-  # emulator. Auth-gate assertions (-32001 without a key, whoami with one)
-  # run when DynamoDB is reachable; otherwise this reports its own SKIPPED
-  # and still exits 0 — there is no AWS/DynamoDB in this sandbox to fake.
+  # emulator: discover, the -32001 auth gate, and tools/list with a key.
   run "example: Lambda auth middleware (cargo-lambda watch, live)" \
     ./scripts/test_lambda_middleware_live.sh
 }

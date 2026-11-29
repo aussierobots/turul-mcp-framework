@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!("");
         error!("To confirm deletion, run:");
         error!(
-            "  CONFIRM_DELETE=yes DATABASE_URL='{}' cargo run --bin postgres-teardown",
+            "  CONFIRM_DELETE=yes DATABASE_URL='{}' cargo run -p simple-postgres-session --bin postgres-teardown",
             mask_password(&database_url)
         );
         error!("");

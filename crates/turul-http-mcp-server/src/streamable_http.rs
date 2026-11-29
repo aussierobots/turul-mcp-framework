@@ -348,6 +348,31 @@ pub struct StreamableHttpHandler {
     listen_unsupported: bool,
 }
 
+/// The registry entry of an open `subscriptions/listen` stream; removed on drop.
+#[cfg(feature = "protocol-2026-07-28")]
+struct ListenRegistration {
+    streams: Arc<crate::StreamManager>,
+    session_id: String,
+    connection_id: String,
+}
+
+#[cfg(feature = "protocol-2026-07-28")]
+impl Drop for ListenRegistration {
+    fn drop(&mut self) {
+        // Without a runtime there is nothing left to deliver to.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let streams = Arc::clone(&self.streams);
+            let session_id = std::mem::take(&mut self.session_id);
+            let connection_id = std::mem::take(&mut self.connection_id);
+            runtime.spawn(async move {
+                streams
+                    .unregister_connection(&session_id, &connection_id)
+                    .await;
+            });
+        }
+    }
+}
+
 impl StreamableHttpHandler {
     /// Creates a handler from the server configuration, JSON-RPC dispatcher, session storage, stream manager, advertised server capabilities, middleware stack and optional tool fingerprint.
     pub fn new(
@@ -1506,28 +1531,13 @@ impl StreamableHttpHandler {
                 .unwrap();
         }
 
-        // The stateless core has no Mcp-Session-Id handshake, so a request is never
-        // rejected for lacking a session. Mint an ephemeral per-request session so
-        // the dispatch pipeline (which carries a SessionContext) proceeds unchanged.
-        // The id is internal only: it is never read from the request (inbound
-        // Mcp-Session-Id is ignored at parse time) and never written to
-        // `context.session_id`, so no response ever echoes a session header.
+        // The stateless core has no sessions. Each message gets its own id: the
+        // `SessionContext` handlers receive and the key of its response stream
+        // in the in-memory registry. It is never stored, never read from the
+        // request (an inbound Mcp-Session-Id is ignored at parse time) and never
+        // written to `context.session_id`, so no response carries it.
         #[cfg(feature = "protocol-2026-07-28")]
-        let session_id = match self
-            .session_storage
-            .create_session(self.server_capabilities.clone())
-            .await
-        {
-            Ok(session_info) => session_info.session_id,
-            Err(err) => {
-                error!("Failed to create stateless session: {}", err);
-                return StreamableResponse::Error {
-                    status: StatusCode::INTERNAL_SERVER_ERROR,
-                    message: "Failed to create session".to_string(),
-                }
-                .into_boxed_response(&context);
-            }
-        };
+        let session_id = uuid::Uuid::now_v7().as_simple().to_string();
 
         debug!("Processing streaming request with session: {}", session_id);
 
@@ -1802,24 +1812,19 @@ impl StreamableHttpHandler {
         if honored_task_ids.is_some() {
             allowed_types.push("notifications/tasks".to_string());
         }
-        self.stream_manager
-            .subscribe_to_notifications(&session_id, allowed_types)
-            .await;
-
         let connection_id = format!("listen-{}", uuid::Uuid::now_v7().as_simple());
+        // Owns the registry entry from before its first write until the response
+        // body is dropped: cancelling this handler at any await, or a client
+        // disconnecting, leaves nothing behind.
+        let registration = ListenRegistration {
+            streams: Arc::clone(&self.stream_manager),
+            session_id: session_id.clone(),
+            connection_id: connection_id.clone(),
+        };
         let (tx, rx) = tokio::sync::mpsc::channel::<turul_mcp_session_storage::SseEvent>(64);
-        if let Err(e) = self
-            .stream_manager
-            .register_streaming_connection(&session_id, connection_id, tx)
-            .await
-        {
-            error!("Failed to register subscriptions/listen connection: {}", e);
-            return StreamableResponse::Error {
-                status: StatusCode::INTERNAL_SERVER_ERROR,
-                message: "Failed to register subscription stream".to_string(),
-            }
-            .into_boxed_response(&context);
-        }
+        self.stream_manager
+            .register_listen_stream(&session_id, connection_id, tx, allowed_types)
+            .await;
 
         // The subscription id is the JSON-RPC id of the listen request.
         let subscription_id = request.id.to_string();
@@ -1851,6 +1856,7 @@ impl StreamableHttpHandler {
         let filter_task_ids = honored_task_ids;
         let sub_id = subscription_id;
         let live = ReceiverStream::new(rx).filter_map(move |ev| {
+            let _registered_while_open = &registration;
             let mut data = ev.data;
             let method = data
                 .get("method")
@@ -2523,10 +2529,18 @@ impl StreamableHttpHandler {
         }
 
         // Create SessionView adapter if session is available
+        #[cfg(feature = "protocol-2025-11-25")]
         let session_view = session.as_ref().map(|s| {
             crate::middleware::StorageBackedSessionView::new(
                 s.session_id.clone(),
                 Arc::clone(&self.session_storage),
+            )
+        });
+        // 2026-07-28: the request's state is in memory and lives with the request.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let session_view = session.as_ref().map(|s| {
+            crate::middleware::session_view_adapter::RequestScopedSessionView::new(
+                s.session_id.clone(),
             )
         });
 
@@ -2548,7 +2562,7 @@ impl StreamableHttpHandler {
             }
         };
 
-        // Apply injection to session storage (only if session exists)
+        // Apply injection to the session view (only if there is one)
         if !injection.is_empty()
             && let Some(ref sv) = session_view
         {
@@ -2562,6 +2576,16 @@ impl StreamableHttpHandler {
                     tracing::warn!("Failed to apply injection metadata '{}': {}", key, e);
                 }
             }
+        }
+
+        // Hand the state middleware wrote to the handler's context. Inserted
+        // after middleware has run, so nothing else can stand in for it.
+        #[cfg(feature = "protocol-2026-07-28")]
+        if let Some(view) = session_view {
+            ctx.set_extension(
+                turul_mcp_session_storage::REQUEST_STATE_EXTENSION,
+                serde_json::Value::Object(view.into_state()),
+            );
         }
 
         // Thread extensions from RequestContext → JSON-RPC SessionContext
@@ -2816,5 +2840,165 @@ mod tests {
         }
 
         assert!(!ctx.metadata().contains_key("authorization"));
+    }
+}
+
+/// The registry entry of a `subscriptions/listen` stream is owned from before
+/// its first write until its response body is dropped.
+#[cfg(all(test, feature = "protocol-2026-07-28"))]
+mod listen_registration_tests {
+    use super::*;
+    use std::time::Duration;
+    use turul_mcp_protocol::ServerCapabilities;
+    use turul_mcp_session_storage::InMemorySessionStorage;
+    use turul_rpc::JsonRpcDispatcher;
+
+    fn handler() -> (StreamableHttpHandler, Arc<crate::StreamManager>) {
+        let storage: Arc<turul_mcp_session_storage::BoxedSessionStorage> =
+            Arc::new(InMemorySessionStorage::new());
+        let streams = Arc::new(crate::StreamManager::new(Arc::clone(&storage)));
+        let handler = StreamableHttpHandler::new(
+            Arc::new(ServerConfig::default()),
+            Arc::new(JsonRpcDispatcher::new()),
+            storage,
+            Arc::clone(&streams),
+            // With tools, a `toolsListChanged` subscription is honored.
+            serde_json::from_value::<ServerCapabilities>(serde_json::json!({"tools": {}}))
+                .expect("capabilities"),
+            Arc::new(crate::middleware::MiddlewareStack::new()),
+            None,
+        );
+        (handler, streams)
+    }
+
+    fn listen_request() -> (turul_rpc::JsonRpcRequest, StreamableHttpContext) {
+        let request = serde_json::from_value(serde_json::json!({
+            "jsonrpc": "2.0", "id": "l", "method": "subscriptions/listen",
+            "params": {
+                "notifications": {"toolsListChanged": true},
+                "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                }
+            }
+        }))
+        .expect("request");
+        let context = StreamableHttpContext {
+            protocol_version: McpProtocolVersion::LATEST,
+            session_id: None,
+            wants_sse_stream: true,
+            accepts_json: true,
+            accepts_stream_frames: true,
+            headers: HashMap::new(),
+        };
+        (request, context)
+    }
+
+    async fn wait_for_empty(streams: &crate::StreamManager) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while streams.registry_sizes().await != (0, 0) {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "left behind (connections, subscriptions): {:?}",
+                streams.registry_sizes().await
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_the_handler_during_registration_leaves_nothing() {
+        let (handler, streams) = handler();
+        let (request, context) = listen_request();
+        // Registration waits for this lock and has written nothing.
+        let blocked = streams.hold_connections().await;
+        let mut handling =
+            Box::pin(handler.handle_subscriptions_listen(request, "cancelled".into(), context));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), &mut handling)
+                .await
+                .is_err(),
+            "the handler is waiting to register its connection"
+        );
+        assert_eq!(streams.subscription_count().await, 0, "nothing written");
+
+        drop(handling);
+        drop(blocked);
+        wait_for_empty(&streams).await;
+    }
+
+    /// Cancelled mid-registration where no cleanup task can run: there must be
+    /// nothing to clean up.
+    #[test]
+    fn cancelling_registration_outside_the_runtime_leaves_nothing() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (handler, streams) = handler();
+        let (request, context) = listen_request();
+        let blocked = runtime.block_on(streams.hold_connections());
+        let mut handling =
+            Box::pin(handler.handle_subscriptions_listen(request, "cancelled".into(), context));
+        runtime.block_on(async {
+            assert!(
+                tokio::time::timeout(Duration::from_millis(100), &mut handling)
+                    .await
+                    .is_err(),
+                "the handler is waiting to register"
+            );
+        });
+
+        drop(handling); // outside the runtime, so the drop guard cannot spawn
+        drop(blocked);
+        runtime.block_on(async {
+            streams.cleanup_connections().await;
+            assert_eq!(streams.registry_sizes().await, (0, 0));
+        });
+    }
+
+    /// Removal on drop runs as a task on the serving runtime. Where it cannot
+    /// run, the entry holds a closed sender: the next broadcast it asked for, or
+    /// `cleanup_connections`, removes it.
+    #[test]
+    fn an_entry_dropped_outside_the_runtime_goes_at_the_next_broadcast() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let (handler, streams) = handler();
+        let (request, context) = listen_request();
+        let response = runtime.block_on(handler.handle_subscriptions_listen(
+            request,
+            "outside".into(),
+            context,
+        ));
+        drop(response);
+
+        runtime.block_on(async {
+            assert_eq!(streams.registry_sizes().await, (1, 1));
+            streams
+                .broadcast_to_all_sessions(
+                    "notifications/tools/list_changed".to_string(),
+                    serde_json::json!({}),
+                )
+                .await
+                .expect("broadcast");
+            assert_eq!(streams.registry_sizes().await, (0, 0));
+        });
+    }
+
+    #[tokio::test]
+    async fn dropping_an_unread_response_removes_both_entries() {
+        let (handler, streams) = handler();
+        let (request, context) = listen_request();
+        let response = handler
+            .handle_subscriptions_listen(request, "unread".into(), context)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(streams.registry_sizes().await, (1, 1));
+
+        drop(response);
+        wait_for_empty(&streams).await;
     }
 }

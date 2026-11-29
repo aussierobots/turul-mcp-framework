@@ -1,15 +1,11 @@
-//! # Simple PostgreSQL Storage Backend Example (2026-07-28 lane)
+//! # Simple PostgreSQL Session Storage Example (2025-11-25)
 //!
-//! Demonstrates wiring a durable PostgreSQL storage backend into an MCP
-//! server. On the 2026 stateless core there are NO client-visible sessions —
-//! the storage backs the transport's internal per-request contexts and event
-//! streams. The demo tools drive the `SessionStorage` backend API DIRECTLY
-//! against one durable record per run, so the persistence teaching stays
-//! observable and true: `storage_info` counts accumulate across restarts.
-//!
-//! Cross-request APPLICATION state belongs in your own store; the
-//! 2025-11-25 stateful session model lives on the opt-in lane (see
-//! `stateful-server`).
+//! Demonstrates a durable PostgreSQL session storage backend on MCP 2025-11-25,
+//! where sessions are visible to the client and the server stores them. The default
+//! 2026-07-28 build has no sessions and does not use session storage, so this
+//! example pins the 2025-11-25 build in its `Cargo.toml`. The demo tools drive the
+//! `SessionStorage` API directly against one record per run: `storage_info` counts
+//! accumulate across server restarts.
 
 use serde_json::{Value, json};
 use std::sync::Arc;

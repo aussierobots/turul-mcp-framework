@@ -1,14 +1,11 @@
-# Simple PostgreSQL Storage Backend Example (2026-07-28 lane)
+# Simple PostgreSQL Session Storage Example (2025-11-25)
 
-Demonstrates wiring a **durable PostgreSQL storage backend** into an MCP
-server. On the 2026 stateless core there are no client-visible sessions —
-the storage backs the transport's internal per-request contexts and event
-streams. The demo tools drive the `SessionStorage` backend API directly
-against one durable record per run: `storage_info` counts accumulate across
-server restarts, which is the observable persistence proof.
-
-Cross-request APPLICATION state belongs in your own store; the 2025-11-25
-stateful session model lives on the opt-in lane (see `stateful-server`).
+Demonstrates a durable PostgreSQL session storage backend on **MCP 2025-11-25**,
+where sessions are visible to the client and the server stores them. The default
+2026-07-28 build has no sessions and does not use session storage, so this
+example pins the 2025-11-25 build in its `Cargo.toml`. The demo tools drive the
+`SessionStorage` API directly against one record per run: `storage_info` counts
+accumulate across server restarts.
 
 ## Features
 
@@ -36,16 +33,16 @@ docker run -d --name postgres-session \
 **Option A: Using Setup Utility (Recommended)**
 ```bash
 # Create PostgreSQL tables
-DATABASE_URL="postgres://mcp:mcp_pass@localhost:5432/mcp_sessions" cargo run --bin postgres-setup
+DATABASE_URL="postgres://mcp:mcp_pass@localhost:5432/mcp_sessions" cargo run -p simple-postgres-session --bin postgres-setup
 
 # Then run the server
-DATABASE_URL="postgres://mcp:mcp_pass@localhost:5432/mcp_sessions" cargo run --bin simple-postgres-session
+DATABASE_URL="postgres://mcp:mcp_pass@localhost:5432/mcp_sessions" cargo run -p simple-postgres-session --bin simple-postgres-session
 ```
 
 **Option B: Automatic Creation**
 ```bash
 # Server will create tables automatically if they don't exist
-cargo run --bin simple-postgres-session
+cargo run -p simple-postgres-session --bin simple-postgres-session
 ```
 
 The setup utility creates the required PostgreSQL tables with proper schema and indexes.
@@ -131,13 +128,13 @@ live at once.
 
 ```bash
 DATABASE_URL="postgres://mcp:pass@db.example.com:5432/shared_sessions" \
-  cargo run --bin simple-postgres-session
+  cargo run -p simple-postgres-session --bin simple-postgres-session
 ```
 
 ## Durability walkthrough
 
-1. **Create tables**: `DATABASE_URL="postgres://..." cargo run --bin postgres-setup`
-2. **Start server**: `DATABASE_URL="postgres://..." cargo run --bin simple-postgres-session`
+1. **Create tables**: `DATABASE_URL="postgres://..." cargo run -p simple-postgres-session --bin postgres-setup`
+2. **Start server**: `DATABASE_URL="postgres://..." cargo run -p simple-postgres-session --bin simple-postgres-session`
 3. **Baseline**: `storage_info()` → note `stored_records`
 4. **Round-trip**: `store_value(key='user_id', value=123)` then
    `get_value(key='user_id')` → `123`
@@ -154,7 +151,7 @@ To delete all PostgreSQL tables and data (permanent deletion):
 
 ```bash
 # WARNING: This will permanently delete ALL session data!
-CONFIRM_DELETE=yes DATABASE_URL="postgres://..." cargo run --bin postgres-teardown
+CONFIRM_DELETE=yes DATABASE_URL="postgres://..." cargo run -p simple-postgres-session --bin postgres-teardown
 ```
 
 This drops both tables:
@@ -163,6 +160,6 @@ This drops both tables:
 
 ## Available Commands
 
-- **`cargo run --bin postgres-setup`** - Create PostgreSQL tables
-- **`cargo run --bin simple-postgres-session`** - Run the MCP server
-- **`cargo run --bin postgres-teardown`** - Drop PostgreSQL tables (requires `CONFIRM_DELETE=yes`)
+- **`cargo run -p simple-postgres-session --bin postgres-setup`** - Create PostgreSQL tables
+- **`cargo run -p simple-postgres-session --bin simple-postgres-session`** - Run the MCP server
+- **`cargo run -p simple-postgres-session --bin postgres-teardown`** - Drop PostgreSQL tables (requires `CONFIRM_DELETE=yes`)

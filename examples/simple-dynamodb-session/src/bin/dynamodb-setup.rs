@@ -73,7 +73,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             info!("");
             info!("🎉 Setup complete! You can now run the MCP server:");
             info!(
-                "  MCP_SESSION_TABLE={} cargo run --bin simple-dynamodb-session",
+                "  MCP_SESSION_TABLE={} cargo run -p simple-dynamodb-session --bin simple-dynamodb-session",
                 table_name
             );
         }

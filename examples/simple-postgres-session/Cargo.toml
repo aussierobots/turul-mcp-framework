@@ -1,6 +1,6 @@
 [package]
 name = "simple-postgres-session"
-version = "0.4.0"
+version = "0.4.1"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -24,12 +24,13 @@ name = "postgres-teardown"
 path = "src/bin/postgres-teardown.rs"
 
 
+# 2025-11-25 example: session storage is used only by the stateful lane.
 [dependencies]
-turul-mcp-server = { workspace = true, features = ["http", "sse", "postgres"] }
-turul-mcp-session-storage = { workspace = true, features = ["postgres"] }
-turul-mcp-derive.workspace = true
-turul-mcp-builders.workspace = true
-turul-mcp-protocol.workspace = true
+turul-mcp-server = { path = "../../crates/turul-mcp-server", version = "0.4", default-features = false, features = ["http", "sse", "protocol-2025-11-25", "postgres"] }
+turul-mcp-session-storage = { path = "../../crates/turul-mcp-session-storage", version = "0.4", default-features = false, features = ["in-memory", "protocol-2025-11-25", "postgres"] }
+turul-mcp-derive = { path = "../../crates/turul-mcp-derive", version = "0.4", default-features = false, features = ["protocol-2025-11-25"] }
+turul-mcp-builders = { path = "../../crates/turul-mcp-builders", version = "0.4", default-features = false, features = ["protocol-2025-11-25"] }
+turul-mcp-protocol = { path = "../../crates/turul-mcp-protocol", version = "0.4", default-features = false, features = ["protocol-2025-11-25"] }
 
 tokio.workspace = true
 tracing.workspace = true

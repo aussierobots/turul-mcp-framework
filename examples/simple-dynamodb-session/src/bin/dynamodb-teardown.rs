@@ -79,7 +79,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         error!("");
         error!("To confirm deletion, run:");
         error!(
-            "  CONFIRM_DELETE=yes MCP_SESSION_TABLE={} cargo run --bin dynamodb-teardown",
+            "  CONFIRM_DELETE=yes MCP_SESSION_TABLE={} cargo run -p simple-dynamodb-session --bin dynamodb-teardown",
             table_name
         );
         error!("");

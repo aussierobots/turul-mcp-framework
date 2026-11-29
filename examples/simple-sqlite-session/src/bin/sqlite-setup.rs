@@ -47,7 +47,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             info!("");
             info!("🎉 Setup complete! You can now run the MCP server:");
             info!(
-                "  SQLITE_PATH={} cargo run --bin simple-sqlite-session",
+                "  SQLITE_PATH={} cargo run -p simple-sqlite-session --bin simple-sqlite-session",
                 database_path.display()
             );
             storage

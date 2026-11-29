@@ -1309,7 +1309,24 @@ mod tests {
                 .push((session_id.to_string(), event_type, data));
             Ok(())
         }
+
+        #[cfg(feature = "protocol-2026-07-28")]
+        async fn dispatch_to_subscribers(
+            &self,
+            event_type: String,
+            data: serde_json::Value,
+        ) -> std::result::Result<(), String> {
+            self.events
+                .lock()
+                .await
+                .push((SUBSCRIBERS.to_string(), event_type, data));
+            Ok(())
+        }
     }
+
+    /// Recorded in place of a session id for a broadcast to subscribers.
+    #[cfg(feature = "protocol-2026-07-28")]
+    const SUBSCRIBERS: &str = "subscribers";
 
     fn test_session_manager_with_dispatcher() -> (Arc<SessionManager>, Arc<RecordingDispatcher>) {
         let sm = Arc::new(SessionManager::new(
@@ -1492,7 +1509,31 @@ mod tests {
         );
     }
 
+    /// 2026-07-28: one broadcast to the subscribers, however many sessions an
+    /// application has created, and with none.
+    #[cfg(feature = "protocol-2026-07-28")]
+    #[tokio::test]
+    async fn test_dispatcher_broadcasts_once_to_subscribers() {
+        for sessions in [0, 2] {
+            let (sm, dispatcher) = test_session_manager_with_dispatcher();
+            sm.set_event_dispatcher(dispatcher.clone()).await;
+            for _ in 0..sessions {
+                sm.create_session().await;
+            }
+
+            let registry = ToolRegistry::new(test_tools(), sm, test_storage());
+            registry.deactivate_tool("alpha").await.unwrap();
+
+            let events = dispatcher
+                .events_for_type("notifications/tools/list_changed")
+                .await;
+            let targets: Vec<&str> = events.iter().map(|(s, _, _)| s.as_str()).collect();
+            assert_eq!(targets, [SUBSCRIBERS], "with {sessions} sessions");
+        }
+    }
+
     /// Requirement: multiple sessions must each receive their own dispatched event.
+    #[cfg(feature = "protocol-2025-11-25")]
     #[tokio::test]
     async fn test_dispatcher_targets_all_sessions() {
         let (sm, dispatcher) = test_session_manager_with_dispatcher();

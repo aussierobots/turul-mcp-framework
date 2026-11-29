@@ -1,23 +1,18 @@
-//! # Simple SQLite Storage Backend Example (2026-07-28 lane)
+//! # Simple SQLite Session Storage Example (2025-11-25)
 //!
-//! Demonstrates wiring a durable SQLite storage backend into an MCP server.
-//! On the 2026 stateless core there are NO client-visible sessions — the
-//! storage backs the transport's internal per-request contexts and event
-//! streams. This example therefore drives the `SessionStorage` backend API
-//! DIRECTLY (one demo record per run) so the durability teaching stays
-//! true: rows written by previous runs are still in the database file after
-//! a restart, observable via the `storage_info` tool's growing counts.
+//! Demonstrates a durable SQLite session storage backend on MCP 2025-11-25,
+//! where sessions are visible to the client and the server stores them. The default
+//! 2026-07-28 build has no sessions and does not use session storage, so this
+//! example pins the 2025-11-25 build in its `Cargo.toml`. The demo tools drive the
+//! `SessionStorage` API directly against one record per run: `storage_info` counts
+//! accumulate across server restarts.
 //!
 //! ## Features Demonstrated
 //!
 //! - File-based durable storage using SQLite (config, schema auto-creation)
-//! - `with_session_storage()` wiring on the 2026 lane
+//! - `with_session_storage()` wiring
 //! - Driving the backend API directly (`set_session_state`/`get_session_state`)
 //! - Restart durability you can observe (counts accumulate across runs)
-//!
-//! Cross-request APPLICATION state belongs in your own store; the
-//! 2025-11-25 stateful session model lives on the opt-in lane (see
-//! `stateful-server`).
 
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -160,7 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("simple-sqlite-session")
         .version(env!("CARGO_PKG_VERSION"))
         .title("SQLite Storage Backend Example")
-        .instructions("Demonstrates durable SQLite-backed storage wiring on the 2026 stateless lane. Tools drive the backend API directly against one demo record per run.")
+        .instructions("Demonstrates durable SQLite-backed storage wiring on MCP 2025-11-25. Tools drive the backend API directly against one demo record per run.")
         .with_session_storage(sqlite_storage)
         .tool(store_value)
         .tool(get_value)

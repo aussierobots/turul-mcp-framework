@@ -437,10 +437,12 @@ impl HttpMcpServer {
         self.dispatcher.registered_methods()
     }
 
-    /// Runs the server: starts session cleanup, binds the address (or takes the
-    /// pre-bound listener) and serves connections until binding or accepting fails.
+    /// Runs the server: binds the address (or takes the pre-bound listener) and
+    /// serves connections until binding or accepting fails. On 2025-11-25 it
+    /// also starts session cleanup.
     pub async fn run(&self) -> Result<()> {
         // Start session cleanup task
+        #[cfg(feature = "protocol-2025-11-25")]
         self.start_session_cleanup().await;
 
         let listener = match self.listener.as_ref().and_then(PreboundListener::take) {
@@ -452,6 +454,7 @@ impl HttpMcpServer {
         };
         info!("HTTP MCP server listening on {}", self.config.bind_address);
         info!("MCP endpoint available at: {}", self.config.mcp_path);
+        #[cfg(feature = "protocol-2025-11-25")]
         info!("Session storage: {}", self.session_storage.backend_name());
 
         // One SessionMcpHandler outside the accept loop, sharing the middleware stack with streamable_handler
@@ -498,6 +501,7 @@ impl HttpMcpServer {
     }
 
     /// Spawns a task that expires sessions older than `session_expiry_minutes`, checking every 60 seconds.
+    #[cfg(feature = "protocol-2025-11-25")]
     async fn start_session_cleanup(&self) {
         let storage = Arc::clone(&self.session_storage);
         let session_expiry_minutes = self.config.session_expiry_minutes;
@@ -525,10 +529,16 @@ impl HttpMcpServer {
         });
     }
 
-    /// Returns server statistics.
+    /// Returns server statistics. On 2026-07-28 no session or event is stored,
+    /// so both counts are 0.
     pub async fn get_stats(&self) -> ServerStats {
-        let session_count = self.session_storage.session_count().await.unwrap_or(0);
-        let event_count = self.session_storage.event_count().await.unwrap_or(0);
+        #[cfg(feature = "protocol-2025-11-25")]
+        let (session_count, event_count) = (
+            self.session_storage.session_count().await.unwrap_or(0),
+            self.session_storage.event_count().await.unwrap_or(0),
+        );
+        #[cfg(feature = "protocol-2026-07-28")]
+        let (session_count, event_count) = (0, 0);
 
         ServerStats {
             sessions: session_count,
