@@ -1,6 +1,6 @@
 [package]
 name = "turul-mcp-client"
-version = "0.4.22"
+version = "0.4.23"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -67,7 +67,7 @@ tracing = { workspace = true }
 tokio = { workspace = true, features = ["full"] }
 hyper = { workspace = true }
 tokio-util = { workspace = true, features = ["codec"], optional = true }
-# Client assertion signing (oauth-client-credentials); same major as turul-jwt-validator's.
+# Client assertion signing (oauth-client-credentials).
 jsonwebtoken = { workspace = true, optional = true }
 
 # wasm32 under wasm-bindgen: no tokio runtime, fetch-backed reqwest.
@@ -82,7 +82,12 @@ gloo-timers = { version = "0.3", features = ["futures"] }
 getrandom = { workspace = true, features = ["wasm_js"] }
 
 [features]
-default = ["http", "sse", "client-bilingual"]
+default = ["http", "sse", "client-bilingual", "aws_lc_rs"]
+# Crypto backend for oauth-client-credentials signing. `?` forwards only when
+# that feature already enabled jsonwebtoken, so choosing a backend never turns
+# OAuth on. RustCrypto needs default-features = false.
+aws_lc_rs = ["jsonwebtoken?/aws_lc_rs"]
+rust_crypto = ["jsonwebtoken?/rust_crypto"]
 # Transport features
 http = ["tokio-util"]
 sse = ["tokio-util"]
@@ -116,7 +121,7 @@ wiremock.workspace = true
 # Real-server e2e: bilingual client against an in-process 2026 stateless server.
 # Default features (http, sse -> protocol-2026-07-28); no alias-mutex conflict
 # because this crate links the versioned protocol crates directly, not the alias.
-turul-mcp-server = { path = "../turul-mcp-server", version = "0.4.26", features = ["ext-tasks", "ext-skills"] }
+turul-mcp-server = { path = "../turul-mcp-server", version = "0.4.27", features = ["ext-skills"] }
 # NOTE: the four-backend Tasks e2e deliberately does NOT live here. It links
 # sqlx and aws-sdk-dynamodb, and an MCP *client* library has no business
 # dev-depending on Postgres and DynamoDB drivers — it also coupled
@@ -132,9 +137,9 @@ turul-mcp-builders = { path = "../turul-mcp-builders", version = "0.4.7" }
 # The frozen 0.3.47 server, in-process, so the legacy-server probe test asserts
 # on the bytes it really sends rather than a hand-written mock.
 turul-mcp-server-legacy = { package = "turul-mcp-server", version = "=0.3.47" }
-# OAuth Client Credentials tests: a real resource server validating
-# tokens a wiremock authorization server signs, and the keys to sign them.
-turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.9" }
+# OAuth Client Credentials tests: the keys a wiremock authorization server signs
+# tokens with. The real-resource-server flow lives in `tests-oauth-e2e/`: a
+# turul-mcp-oauth dev-dependency here would pick the crypto backend for us.
 jsonwebtoken.workspace = true
 rsa.workspace = true
 crypto-bigint.workspace = true

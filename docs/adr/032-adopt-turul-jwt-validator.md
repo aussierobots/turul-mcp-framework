@@ -114,14 +114,38 @@ The complete surface this change touches:
 | Constructor call sites | `lib.rs:113`, `examples/oauth-resource-server/src/main.rs:136` | Source-compatible (`new(..).with_issuer(..)`) |
 | Test constructors | `jwt.rs` ×6, `middleware.rs:308` | **Break**: no upstream injection point |
 
-4. **Backend pinned to RustCrypto**, matching this workspace's existing choice:
+4. **Backend: AWS-LC by default, RustCrypto opt-in** (revised 2026-12-29; this
+   item originally pinned RustCrypto).
+
+   The workspace entries name no backend, so no dependency or dev-dependency can
+   enable one by accident:
 
    ```toml
-   turul-jwt-validator = { version = "0.3", default-features = false, features = ["rust_crypto"] }
+   turul-jwt-validator = { version = "0.4", default-features = false }
+   jsonwebtoken = { version = "12", default-features = false, features = ["use_pem"] }
    ```
 
-   A version pin from crates.io, not a `path` dep — same rule ADR-025 set for
-   `turul-rpc`, so the branch builds without a sibling checkout.
+   Each crate that touches JWTs owns two features, named as in the validator and
+   `turul-a2a-auth`: `aws_lc_rs` (default) and `rust_crypto`. Selecting
+   RustCrypto needs `default-features = false` on the consumer.
+
+   | Crate | `aws_lc_rs` / `rust_crypto` forward to |
+   |---|---|
+   | `turul-mcp-oauth` | `turul-jwt-validator/<backend>` |
+   | `turul-mcp-client` | `jsonwebtoken?/<backend>`; the optional dependency is not enabled by choosing a backend, so `oauth-client-credentials` stays opt-in |
+   | `turul-mcp-server` | `turul-mcp-oauth?/<backend>`; `ext-tasks` needs oauth only for `TokenClaims` but oauth compiles nothing without a backend |
+
+   Why: `jsonwebtoken` selects a backend automatically only when exactly one is
+   enabled. An application combining this framework (RustCrypto) with
+   `turul-a2a-auth` (AWS-LC) enabled both and panicked at its first validation
+   unless it called `install_default()`. One shared default removes that; the
+   maintainer decided on 2026-12-29 to standardise on AWS-LC across both
+   frameworks. Enabling both backends in one build is still a consumer error
+   and is documented as such.
+
+   Verified on 2026-12-29: with no backend, `turul-jwt-validator` 0.4.0 exports
+   neither `JwtValidator` nor `TokenClaims`, so `turul-mcp-oauth` cannot compile
+   without one of the two features.
 
 5. **Workspace `jsonwebtoken` moves 10 → 11.** This is forced, not optional —
    see Constraints.
@@ -529,3 +553,10 @@ the provenance obscured.
   across the workspace and all member manifests, on the maintainer's
   instruction. Cargo reads both as caret requirements, so `"0.3"` and `"0.3.2"`
   admit the same 0.3.x range apart from the two pre-`rust_crypto` releases.
+- 2026-12-29: **Backend revised: AWS-LC default, RustCrypto opt-in** (item 4),
+  on the maintainer's instruction. Same change: `turul-jwt-validator` 0.3 → 0.4
+  and `jsonwebtoken` 11 → 12 (MSRV 1.88); `turul_mcp_oauth::Algorithm` now
+  re-exports `turul_jwt_validator::Algorithm`, a different type from
+  `jsonwebtoken::Algorithm` — breaking for `turul-mcp-oauth` users, shipped as a
+  patch with the break stated in the CHANGELOG. `turul-mcp-client` keeps
+  `jsonwebtoken` directly for assertion signing and keeps its own `Algorithm`.

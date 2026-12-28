@@ -1,6 +1,6 @@
 [package]
 name = "turul-mcp-oauth"
-version = "0.4.9"
+version = "0.4.10"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
@@ -17,7 +17,12 @@ categories = ["network-programming"]
 # workspace default spec; when used as a dependency with
 # default-features = false, the spec arrives via feature unification with
 # the dependent's own choice.
-default = ["protocol-2026-07-28"]
+default = ["protocol-2026-07-28", "aws_lc_rs"]
+# JWT crypto backend, forwarded to turul-jwt-validator. Exactly one must be on:
+# the validator exports nothing without one. RustCrypto needs
+# default-features = false on the consumer.
+aws_lc_rs = ["turul-jwt-validator/aws_lc_rs"]
+rust_crypto = ["turul-jwt-validator/rust_crypto"]
 protocol-2025-11-25 = [
   "turul-http-mcp-server/protocol-2025-11-25",
   "turul-mcp-session-storage/protocol-2025-11-25",
@@ -37,9 +42,6 @@ async-trait.workspace = true
 bytes.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["http1", "http2"] }
-# Only for the `Algorithm` re-export in jwt.rs — no validation logic here.
-# Must stay on the same major as turul-jwt-validator's own jsonwebtoken dep.
-jsonwebtoken.workspace = true
 reqwest = { workspace = true, default-features = false, features = [
   "rustls",
   "json",
@@ -54,7 +56,8 @@ url.workspace = true
 base64.workspace = true
 chrono.workspace = true
 crypto-bigint.workspace = true
-# Mints test tokens. The crate itself only re-exports `Algorithm`.
+# Mints test tokens. Names no backend: it takes the one the crate's own
+# `aws_lc_rs` / `rust_crypto` feature selects, so a wrong selection fails here.
 jsonwebtoken.workspace = true
 rand.workspace = true
 rsa.workspace = true

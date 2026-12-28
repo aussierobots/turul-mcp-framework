@@ -1,5 +1,6 @@
 //! OAuth Client Credentials: the HTTP transport's token flow against a
-//! wiremock authorization server, and end to end against a real resource server.
+//! wiremock authorization server. The flow against a real resource server is in
+//! `tests-oauth-e2e/`.
 #![cfg(feature = "oauth-client-credentials")]
 
 use std::sync::{Arc, LazyLock};
@@ -678,7 +679,7 @@ async fn an_hmac_key_is_not_private_key_jwt() {
     let creds = ClientCredentials::private_key_jwt(
         w.uri(),
         CLIENT_ID,
-        EncodingKey::from_secret(b"shared"),
+        EncodingKey::from_secret(b"shared").unwrap(),
         Algorithm::HS256,
     );
     let t = w.transport(creds).await;
@@ -836,163 +837,4 @@ async fn an_oversized_metadata_response_is_refused() {
         matches!(err, McpClientError::Auth(ref m) if m.contains("larger than")),
         "{err}"
     );
-}
-
-// ---- end to end: a real resource server ----
-
-mod e2e {
-    use super::*;
-    use turul_mcp_oauth::{
-        OAuthResourceMiddleware, ProtectedResourceMetadata, WellKnownOAuthHandler,
-        hardened_validator,
-    };
-    use turul_mcp_server::prelude::*;
-
-    #[derive(turul_mcp_derive::McpTool, Clone, Default)]
-    #[tool(name = "echo", description = "Echo")]
-    struct Echo {
-        message: String,
-    }
-    impl Echo {
-        async fn execute(&self, _s: Option<SessionContext>) -> McpResult<String> {
-            Ok(self.message.clone())
-        }
-    }
-
-    /// An authorization server that checks the client secret and issues RS256
-    /// tokens for `resource`, served from `as_server`.
-    struct Issuer {
-        issuer: String,
-        resource: String,
-    }
-    impl Respond for Issuer {
-        fn respond(&self, req: &Request) -> ResponseTemplate {
-            let expected = format!(
-                "Basic {}",
-                STANDARD.encode(format!(
-                    "{}:{}",
-                    url::form_urlencoded::byte_serialize(CLIENT_ID.as_bytes()).collect::<String>(),
-                    url::form_urlencoded::byte_serialize(SECRET.as_bytes()).collect::<String>()
-                ))
-            );
-            let auth = req
-                .headers
-                .get("authorization")
-                .map(|v| v.to_str().unwrap());
-            let f = form(req);
-            if auth != Some(expected.as_str())
-                || f.get("grant_type").map(String::as_str) != Some("client_credentials")
-                || f.get("resource") != Some(&self.resource)
-            {
-                return ResponseTemplate::new(401)
-                    .set_body_json(json!({"error": "invalid_client"}));
-            }
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs();
-            let claims = json!({
-                "iss": self.issuer, "sub": CLIENT_ID, "aud": self.resource,
-                "iat": now, "exp": now + 600, "scope": f.get("scope").cloned().unwrap_or_default(),
-            });
-            let mut h = jsonwebtoken::Header::new(Algorithm::RS256);
-            h.kid = Some(KID.into());
-            let token = jsonwebtoken::encode(&h, &claims, &signing_key()).unwrap();
-            token_ok(&token, Some(600))
-        }
-    }
-
-    #[tokio::test]
-    async fn list_tools_through_the_full_flow_on_a_real_resource_server() {
-        let as_server = MockServer::start().await;
-        let issuer = as_server.uri();
-        Mock::given(method("GET"))
-            .and(path("/.well-known/oauth-authorization-server"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "issuer": issuer,
-                "token_endpoint": format!("{issuer}/token"),
-                "jwks_uri": format!("{issuer}/jwks.json"),
-                "token_endpoint_auth_methods_supported": ["client_secret_basic"],
-            })))
-            .mount(&as_server)
-            .await;
-        Mock::given(method("GET"))
-            .and(path("/jwks.json"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"keys": [{
-                "kty": "RSA", "use": "sig", "kid": KID, "alg": "RS256",
-                "n": RSA_KEY.1, "e": RSA_KEY.2,
-            }]})))
-            .mount(&as_server)
-            .await;
-
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let resource = format!(
-            "http://127.0.0.1:{}/mcp",
-            listener.local_addr().unwrap().port()
-        );
-        Mock::given(method("POST"))
-            .and(path("/token"))
-            .respond_with(Issuer {
-                issuer: issuer.clone(),
-                resource: resource.clone(),
-            })
-            .mount(&as_server)
-            .await;
-
-        let metadata = ProtectedResourceMetadata::new(&resource, vec![issuer.clone()])
-            .unwrap()
-            .with_scopes(vec!["mcp:read".into()]);
-        let validator = Arc::new(
-            hardened_validator(&format!("{issuer}/jwks.json"), &resource)
-                .unwrap()
-                .with_issuer(&issuer),
-        );
-        let middleware = Arc::new(
-            OAuthResourceMiddleware::new(validator, metadata.clone())
-                .with_required_scopes(vec!["mcp:read".into()]),
-        );
-        let well_known = Arc::new(WellKnownOAuthHandler::new(&metadata));
-        let mut builder = McpServer::builder()
-            .name("oauth-cc-e2e")
-            .version("1.0.0")
-            .tool(Echo::default())
-            .middleware(middleware)
-            .listener(listener);
-        for p in metadata.well_known_paths() {
-            builder = builder.route(&p, well_known.clone());
-        }
-        let server = builder.build().unwrap();
-        tokio::spawn(async move {
-            server.run().await.ok();
-        });
-        let probe = reqwest::Client::new();
-        for _ in 0..50 {
-            if probe.get(&resource).send().await.is_ok() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-
-        let client = turul_mcp_client::McpClientBuilder::new()
-            .with_url(&resource)
-            .unwrap()
-            .with_oauth_client_credentials(ClientCredentials::client_secret(
-                &issuer, CLIENT_ID, SECRET,
-            ))
-            .build();
-        client
-            .connect()
-            .await
-            .expect("connect through the OAuth flow");
-        let tools = client.list_tools().await.expect("list_tools");
-        assert!(tools.iter().any(|t| t.name == "echo"), "{tools:?}");
-        let token_calls = as_server
-            .received_requests()
-            .await
-            .unwrap()
-            .into_iter()
-            .filter(|r| r.url.path() == "/token")
-            .count();
-        assert_eq!(token_calls, 1);
-    }
 }

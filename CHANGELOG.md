@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.42] - 2026-12-29
+
+`turul-mcp-oauth` 0.4.9 → 0.4.10, `turul-mcp-client` 0.4.22 → 0.4.23,
+`turul-mcp-server` 0.4.26 → 0.4.27, `turul-mcp-aws-lambda` 0.4.18 → 0.4.19.
+
+**These are patch releases with breaking changes**, shipped as patches under
+this line's versioning rule. `cargo update` will take them.
+
+### Changed
+
+- **Breaking: the JWT crypto backend is AWS-LC by default**
+  ([ADR-032](docs/adr/032-adopt-turul-jwt-validator.md)). `turul-mcp-oauth`,
+  `turul-mcp-client` and `turul-mcp-server` have `aws_lc_rs` (default) and
+  `rust_crypto` features. With the previous fixed RustCrypto backend, an
+  application that also used an AWS-LC library panicked at its first token.
+- **Breaking: a dependent that sets `default-features = false`** on
+  `turul-mcp-oauth`, or on `turul-mcp-server` with `ext-tasks`, must now name a
+  backend or `turul-mcp-oauth` does not compile. On `turul-mcp-client` with
+  `oauth-client-credentials`, it must name one or the first signature panics.
+- **Breaking: `turul_mcp_oauth::Algorithm` is now
+  `turul_jwt_validator::Algorithm`**, not `jsonwebtoken::Algorithm`.
+- **Breaking: `turul-jwt-validator` 0.4 and `jsonwebtoken` 12.** The `Algorithm`
+  and `EncodingKey` that `turul-mcp-client` re-exports are the version 12 types,
+  and `EncodingKey::from_secret` now returns a `Result`. The minimum Rust
+  version of a build that includes them is 1.88. See the validator's changelog
+  for its stricter token and JWKS checks.
+- Removed the unused `once_cell` dependency of `turul-mcp-server`.
+
 ## [0.4.41] - 2026-11-29
 
 `turul-mcp-session-storage` 0.4.5 → 0.4.6, `turul-http-mcp-server` 0.4.17 → 0.4.18,
@@ -3645,7 +3673,8 @@ turul-mcp-server = { version = "0.3.27", features = ["sqlite"] }
 - AWS Lambda support
 - 42+ working examples
 
-[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.41...HEAD
+[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.42...HEAD
+[0.4.42]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.41...v0.4.42
 [0.4.41]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.40...v0.4.41
 [0.4.40]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.39...v0.4.40
 [0.4.39]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.38...v0.4.39

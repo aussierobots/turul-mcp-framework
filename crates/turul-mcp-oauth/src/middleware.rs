@@ -486,7 +486,7 @@ mod tests {
         let forged = sign(
             &claims(Some("mcp:read mcp:write")),
             Algorithm::HS256,
-            &EncodingKey::from_secret(RSA_KEY.1.as_bytes()),
+            &EncodingKey::from_secret(RSA_KEY.1.as_bytes()).unwrap(),
         );
         let err = validate_via_middleware(forged)
             .await

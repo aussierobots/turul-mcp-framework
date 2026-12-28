@@ -1,0 +1,53 @@
+[package]
+name = "turul-oauth-client-e2e"
+version = "0.1.0"
+edition.workspace = true
+autotests = false
+# Test-only crate, never published. See the test file's header for why the flow
+# cannot live in turul-mcp-client.
+publish = false
+
+# Exactly one crypto backend per run; each forwards to both sides of the flow.
+[features]
+default = ["aws_lc_rs"]
+aws_lc_rs = ["turul-mcp-client/aws_lc_rs", "turul-mcp-oauth/aws_lc_rs"]
+rust_crypto = ["turul-mcp-client/rust_crypto", "turul-mcp-oauth/rust_crypto"]
+
+[dev-dependencies]
+turul-mcp-client = { path = "../crates/turul-mcp-client", version = "0.4", default-features = false, features = [
+  "http",
+  "sse",
+  "client-bilingual",
+  "oauth-client-credentials",
+] }
+turul-mcp-oauth = { path = "../crates/turul-mcp-oauth", version = "0.4", default-features = false, features = [
+  "protocol-2026-07-28",
+] }
+turul-mcp-server = { path = "../crates/turul-mcp-server", version = "0.4", default-features = false, features = [
+  "http",
+  "sse",
+  "protocol-2026-07-28",
+] }
+turul-mcp-derive = { path = "../crates/turul-mcp-derive", version = "0.4" }
+# The derive macros expand to `turul_mcp_protocol::` / `turul_mcp_builders::` paths.
+turul-mcp-protocol = { path = "../crates/turul-mcp-protocol", version = "0.4" }
+turul-mcp-builders = { path = "../crates/turul-mcp-builders", version = "0.4", default-features = false }
+
+base64.workspace = true
+crypto-bigint.workspace = true
+jsonwebtoken.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+rsa.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["full"] }
+url.workspace = true
+wiremock.workspace = true
+
+[[test]]
+name = "oauth_client_credentials_e2e"
+path = "tests/oauth_client_credentials_e2e.rs"
+
+[[test]]
+name = "oauth_resource_server_2026"
+path = "tests/oauth_resource_server_2026.rs"

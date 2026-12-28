@@ -965,7 +965,7 @@ mod tests {
         let k = ClientCredentials::private_key_jwt(
             "https://as",
             "id",
-            EncodingKey::from_secret(b"k3y-bytes"),
+            EncodingKey::from_secret(b"k3y-bytes").unwrap(),
             Algorithm::RS256,
         );
         let d = format!("{k:?}");

@@ -142,7 +142,7 @@ jobs:
       - name: Client-using examples (not in default-members)
         run: cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
       - name: Tasks extension (SEP-2663, opt-in feature)
-        run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
+        run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks,aws_lc_rs --test ext_tasks_2026
       - name: Skills extension (SEP-2640, opt-in feature)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-skills --test ext_skills_2026
       - name: Skills extension client (SEP-2640, opt-in feature)
@@ -151,6 +151,8 @@ jobs:
         run: cargo test -p turul-mcp-client --features oauth-client-credentials --lib --test oauth_client_credentials
       - name: OAuth Client Credentials clippy
         run: cargo clippy -p turul-mcp-client --features oauth-client-credentials --all-targets -- -D warnings
+      - name: JWT crypto backends, each alone (AWS-LC default, RustCrypto)
+        run: ./scripts/check-jwt-backends.sh
       - name: Server Cards (experimental, opt-in feature)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-server-card --test server_card_2026
       - name: Lambda routes with dynamic-tools

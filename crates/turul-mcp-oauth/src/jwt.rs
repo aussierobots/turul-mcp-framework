@@ -8,12 +8,10 @@ use std::time::Duration;
 
 pub use turul_jwt_validator::{JwksFetchErrorKind, JwtValidationError, JwtValidator, TokenClaims};
 
-/// Re-exported so callers can name algorithms for
-/// [`JwtValidator::with_algorithms`] without adding their own `jsonwebtoken`
-/// dependency. It appears in that method's signature either way, so importing
-/// it here is what makes the method callable rather than what creates the
-/// coupling. Must track the same `jsonwebtoken` major as `turul-jwt-validator`.
-pub use jsonwebtoken::Algorithm;
+/// The validator's own algorithm type, re-exported so callers can name
+/// algorithms for [`JwtValidator::with_algorithms`] without depending on
+/// `jsonwebtoken` themselves.
+pub use turul_jwt_validator::Algorithm;
 
 use crate::error::OAuthError;
 

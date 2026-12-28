@@ -1,6 +1,6 @@
 [package]
 name = "turul-mcp-server"
-version = "0.4.26"
+version = "0.4.27"
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
@@ -20,7 +20,11 @@ features = ["sqlite", "postgres", "dynamodb", "dynamic-tools", "ext-tasks", "ext
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["http", "sse", "protocol-2026-07-28"]
+default = ["http", "sse", "protocol-2026-07-28", "aws_lc_rs"]
+# JWT crypto backend for ext-tasks (turul-mcp-oauth's feature of the same name;
+# `?` so choosing one never pulls oauth in). RustCrypto needs default-features = false.
+aws_lc_rs = ["turul-mcp-oauth?/aws_lc_rs"]
+rust_crypto = ["turul-mcp-oauth?/rust_crypto"]
 protocol-2025-11-25 = ["turul-mcp-derive/protocol-2025-11-25", "turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-builders/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25", "dep:turul-mcp-task-storage", "turul-mcp-task-storage/protocol-2025-11-25", "turul-http-mcp-server?/protocol-2025-11-25", "turul-mcp-session-storage/in-memory", "turul-mcp-task-storage/in-memory"]
 protocol-2026-07-28 = ["turul-mcp-derive/protocol-2026-07-28", "turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-builders/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "turul-http-mcp-server?/protocol-2026-07-28", "turul-mcp-session-storage/in-memory", "dep:turul-mcp-schema-validation"]
 http = ["turul-http-mcp-server"]
@@ -54,7 +58,7 @@ turul-mcp-derive = { path = "../turul-mcp-derive", version = "0.4.12", default-f
 # 2026-07-28 lane only: tools/list inputSchema validation.
 turul-mcp-schema-validation = { workspace = true, optional = true }
 # ext-tasks only: binds a task to the OAuth `sub` claim.
-turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.9", default-features = false, optional = true }
+turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.10", default-features = false, optional = true }
 turul-mcp-task-storage = { path = "../turul-mcp-task-storage", version = "0.4.4", default-features = false, optional = true }
 turul-http-mcp-server = { path = "../turul-http-mcp-server", version = "0.4.18", default-features = false, optional = true }
 turul-mcp-server-state-storage = {workspace = true, optional = true}
@@ -74,12 +78,9 @@ tokio.workspace = true
 uuid = { workspace = true, features = ["v7"] }
 chrono = { workspace = true, features = ["serde"] }
 regex.workspace = true
-once_cell.workspace = true
 urlencoding.workspace = true
 
 [dev-dependencies]
-# tests/oauth_2026.rs wires the resource server without the ext-tasks feature.
-turul-mcp-oauth = { path = "../turul-mcp-oauth", version = "0.4.9", default-features = false }
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 # Protocol feature comes from the server's own normal-dep forwarding; the dev-dep
 # must not also pull a default (protocol-2025-11-25), or the alias sees both specs.

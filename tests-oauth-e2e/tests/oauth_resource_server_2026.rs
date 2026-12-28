@@ -5,10 +5,8 @@
 //! HTTP 401 response." §Overview: "MCP servers MUST implement OAuth 2.0
 //! Protected Resource Metadata (RFC 9728)" — the `WWW-Authenticate`
 //! challenge points clients at the metadata URL.
-//!
-//! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
-#![cfg(feature = "protocol-2026-07-28")]
 
+#[path = "../../crates/turul-mcp-server/tests/common/mod.rs"]
 mod common;
 
 use turul_mcp_derive::McpTool;
