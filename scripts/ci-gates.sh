@@ -75,6 +75,7 @@ gate_default() {
   run "Skills extension client (SEP-2640, opt-in feature)" cargo test -p turul-mcp-client --features ext-skills --test ext_skills_client_2026
   run "OAuth Client Credentials client (opt-in feature)" cargo test -p turul-mcp-client --features oauth-client-credentials --lib --test oauth_client_credentials
   run "OAuth Client Credentials clippy" cargo clippy -p turul-mcp-client --features oauth-client-credentials --all-targets -- -D warnings
+  run "JWT crypto backends, each alone (AWS-LC default, RustCrypto)" ./scripts/check-jwt-backends.sh
   run "Server Cards (experimental, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-server-card --test server_card_2026
   run "lambda routes with dynamic-tools (route before tool-change check)" env AWS_ENDPOINT_URL_DYNAMODB=http://127.0.0.1:9 cargo test -p turul-mcp-aws-lambda --features dynamic-tools,dynamodb --lib
   run "ext crates standalone" cargo test -p turul-mcp-ext-tasks -p turul-mcp-ext-apps -p turul-mcp-ext-skills -p turul-mcp-ext-server-card

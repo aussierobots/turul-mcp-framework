@@ -8,12 +8,10 @@ use std::time::Duration;
 
 pub use turul_jwt_validator::{JwksFetchErrorKind, JwtValidationError, JwtValidator, TokenClaims};
 
-/// Re-exported so callers can name algorithms for
-/// [`JwtValidator::with_algorithms`] without adding their own `jsonwebtoken`
-/// dependency. It appears in that method's signature either way, so importing
-/// it here is what makes the method callable rather than what creates the
-/// coupling. Must track the same `jsonwebtoken` major as `turul-jwt-validator`.
-pub use jsonwebtoken::Algorithm;
+/// The validator's own algorithm type, re-exported so callers can name
+/// algorithms for [`JwtValidator::with_algorithms`] without depending on
+/// `jsonwebtoken` themselves.
+pub use turul_jwt_validator::Algorithm;
 
 use crate::error::OAuthError;
 
@@ -47,8 +45,16 @@ pub const DEFAULT_RETRY_BASE_DELAY: Duration = Duration::from_millis(100);
 /// # Errors
 ///
 /// [`OAuthError::InvalidConfiguration`] if `jwks_uri` is not a valid URL, or
-/// is neither `https` nor `http` on a loopback host.
+/// is neither `https` nor `http` on a loopback host. Also if this crate was
+/// built with neither the `aws_lc_rs` nor the `rust_crypto` feature.
 pub fn hardened_validator(jwks_uri: &str, audience: &str) -> Result<JwtValidator, OAuthError> {
+    if cfg!(not(any(feature = "aws_lc_rs", feature = "rust_crypto"))) {
+        return Err(OAuthError::InvalidConfiguration(
+            "no JWT crypto backend: enable the `aws_lc_rs` or `rust_crypto` feature of \
+             turul-mcp-oauth"
+                .to_string(),
+        ));
+    }
     require_secure_jwks_uri(jwks_uri)?;
     Ok(JwtValidator::new(jwks_uri, audience)
         .with_max_age(DEFAULT_MAX_AGE)
@@ -109,6 +115,19 @@ impl From<JwtValidationError> for OAuthError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Without a backend the first token would panic, so setup must fail instead.
+    #[cfg(not(any(feature = "aws_lc_rs", feature = "rust_crypto")))]
+    #[test]
+    fn no_backend_is_refused_at_setup() {
+        match hardened_validator("https://auth.example.com/jwks.json", "aud") {
+            Err(OAuthError::InvalidConfiguration(m)) => {
+                assert!(m.contains("aws_lc_rs"), "unexpected message: {m}")
+            }
+            Err(other) => panic!("expected InvalidConfiguration, got: {other}"),
+            Ok(_) => panic!("a build with no crypto backend must be refused"),
+        }
+    }
 
     #[test]
     fn https_jwks_uri_accepted() {

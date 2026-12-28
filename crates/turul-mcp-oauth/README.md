@@ -102,6 +102,25 @@ let validator = Arc::new(
 let middleware = Arc::new(OAuthResourceMiddleware::new(validator, metadata));
 ```
 
+## Crypto backend
+
+`aws_lc_rs` is on by default. To use RustCrypto:
+
+```toml
+turul-mcp-oauth = { version = "0.4.10", default-features = false, features = ["protocol-2026-07-28", "rust_crypto"] }
+```
+
+Enable exactly one. With neither, `hardened_validator` and
+`oauth_resource_server` return an error. With both, `jsonwebtoken` panics at the
+first token. Features add up across a dependency graph, so every crate that brings
+in `turul-mcp-oauth`, `turul-jwt-validator` or `jsonwebtoken` must agree. That
+includes your own direct dependency on `turul-jwt-validator`, whose default is
+also `aws_lc_rs`.
+
+If you cannot control the graph, install a provider at startup with
+`jsonwebtoken::crypto::aws_lc::DEFAULT_PROVIDER.install_default()` (or the
+`rust_crypto` one).
+
 ## Example
 
 See [`examples/oauth-resource-server`](https://github.com/aussierobots/turul-mcp-framework/tree/main/examples/oauth-resource-server) for a complete working server with CLI arguments for JWKS URI, resource identifier, and authorization server URL.

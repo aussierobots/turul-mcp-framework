@@ -524,6 +524,12 @@ Available features:
 
 ## OAuth Client Credentials
 
+The feature signs client assertions with `jsonwebtoken`. Its `aws_lc_rs`
+backend is on by default; for RustCrypto set `default-features = false` and add
+`rust_crypto` beside the features you need. Enable exactly one across the whole
+dependency graph, or the first signature panics. Choosing a backend does not
+turn `oauth-client-credentials` on.
+
 With the `oauth-client-credentials` feature, the HTTP transport obtains access
 tokens itself, following the MCP OAuth Client Credentials extension. On the
 first `401` it reads the server's Protected Resource Metadata and the

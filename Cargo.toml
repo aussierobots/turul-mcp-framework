@@ -107,6 +107,8 @@ members = [
   # 2026-07-28 only, so it cannot live in `tests` (pinned to the 2025-11-25
   # opt-in lane throughout, and the two protocol features are exclusive).
   "tests-ext-tasks",
+  # Client against a real OAuth resource server, per crypto backend.
+  "tests-oauth-e2e",
   "tests/resources",
   "tests/prompts",
   "tests/tools",
@@ -231,7 +233,6 @@ async-stream = "0.3"
 futures = "0.3"
 tracing = "0.1"
 lazy_static = "1"
-once_cell = "1"
 
 # HTTP/Server dependencies
 tokio = { version = "1", features = ["full"] }
@@ -253,9 +254,9 @@ turul-rpc = { version = "0.2", default-features = false }
 
 # turul-jwt-validator — generic JWT/JWKS validator, upstream of what was
 # turul-mcp-oauth::jwt. Published crates.io pin (not a path dep) so the branch
-# builds without a sibling checkout. `rust_crypto` keeps the workspace's
-# existing jsonwebtoken backend; the crate defaults to aws_lc_rs.
-turul-jwt-validator = { version = "0.3.5", default-features = false, features = ["rust_crypto"] }
+# builds without a sibling checkout. Neither this nor `jsonwebtoken` below names
+# a crypto backend: each crate's `aws_lc_rs` / `rust_crypto` feature does.
+turul-jwt-validator = { version = "0.4", default-features = false }
 
 # Internal crate dependencies.
 # Per-crate independent versioning: each crate publishes at its own semver.
@@ -272,16 +273,16 @@ turul-mcp-session-storage = { version = "0.4.6", path = "crates/turul-mcp-sessio
 turul-mcp-task-storage = { version = "0.4.4", path = "crates/turul-mcp-task-storage" }
 turul-mcp-server-state-storage = { version = "0.4.5", path = "crates/turul-mcp-server-state-storage" }
 turul-http-mcp-server = { version = "0.4.18", path = "crates/turul-http-mcp-server" }
-turul-mcp-server = { version = "0.4.26", path = "crates/turul-mcp-server" }
+turul-mcp-server = { version = "0.4.27", path = "crates/turul-mcp-server" }
 turul-mcp-derive = { version = "0.4.12", path = "crates/turul-mcp-derive" }
-turul-mcp-client = { version = "0.4.22", path = "crates/turul-mcp-client" }
+turul-mcp-client = { version = "0.4.23", path = "crates/turul-mcp-client" }
 turul-mcp-ext-apps = { version = "0.1.7", path = "crates/turul-mcp-ext-apps" }
 turul-mcp-ext-server-card = { version = "0.1.2", path = "crates/turul-mcp-ext-server-card" }
 turul-mcp-ext-skills = { version = "0.1.6", path = "crates/turul-mcp-ext-skills" }
 turul-mcp-ext-tasks = { version = "0.1.12", path = "crates/turul-mcp-ext-tasks" }
 turul-mcp-builders = { version = "0.4.7", path = "crates/turul-mcp-builders" }
-turul-mcp-aws-lambda = { version = "0.4.18", path = "crates/turul-mcp-aws-lambda" }
-turul-mcp-oauth = { version = "0.4.9", path = "crates/turul-mcp-oauth" }
+turul-mcp-aws-lambda = { version = "0.4.19", path = "crates/turul-mcp-aws-lambda" }
+turul-mcp-oauth = { version = "0.4.10", path = "crates/turul-mcp-oauth" }
 
 # Additional dependencies for examples and tests
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -320,7 +321,7 @@ lambda_http = "1"
 aws_lambda_events = "1"
 
 # Auth/Crypto dependencies
-jsonwebtoken = { version = "11", default-features = false, features = ["rust_crypto", "use_pem"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem"] }
 rsa = "0.10.0-rc.17"
 
 # Other dependencies

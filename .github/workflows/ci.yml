@@ -151,6 +151,8 @@ jobs:
         run: cargo test -p turul-mcp-client --features oauth-client-credentials --lib --test oauth_client_credentials
       - name: OAuth Client Credentials clippy
         run: cargo clippy -p turul-mcp-client --features oauth-client-credentials --all-targets -- -D warnings
+      - name: JWT crypto backends, each alone (AWS-LC default, RustCrypto)
+        run: ./scripts/check-jwt-backends.sh
       - name: Server Cards (experimental, opt-in feature)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-server-card --test server_card_2026
       - name: Lambda routes with dynamic-tools

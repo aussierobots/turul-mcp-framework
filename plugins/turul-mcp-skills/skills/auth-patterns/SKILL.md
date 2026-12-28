@@ -99,11 +99,11 @@ let validator = Arc::new(
     hardened_validator(
         "https://auth.example.com/.well-known/jwks.json",
         "my-custom-audience",  // Audience is ALWAYS required
-    )
+    )?
     .with_issuer("https://auth.example.com")
     .with_algorithms(vec![
-        jsonwebtoken::Algorithm::RS256,
-        jsonwebtoken::Algorithm::ES256,
+        turul_mcp_oauth::Algorithm::RS256,
+        turul_mcp_oauth::Algorithm::ES256,
     ])
     .with_refresh_interval(std::time::Duration::from_secs(120)),
 );
