@@ -35,4 +35,5 @@ cargo test -p turul-oauth-client-e2e
 cargo test $E2E_RC
 cargo test $OAUTH_RC
 cargo test $CLIENT_RC
-cargo check -p turul-mcp-server --no-default-features --features http,sse,protocol-2026-07-28,ext-tasks,rust_crypto
+# With no backend the crate still compiles for its types, and refuses to validate.
+cargo test -p turul-mcp-oauth --no-default-features --features protocol-2026-07-28 --lib -- --exact jwt::tests::no_backend_is_refused_at_setup

@@ -110,12 +110,12 @@ let middleware = Arc::new(OAuthResourceMiddleware::new(validator, metadata));
 turul-mcp-oauth = { version = "0.4.10", default-features = false, features = ["protocol-2026-07-28", "rust_crypto"] }
 ```
 
-Enable exactly one. `jsonwebtoken` panics at the first token when a build has
-both, and features add up across a dependency graph, so every crate that brings
+Enable exactly one. With neither, `hardened_validator` and
+`oauth_resource_server` return an error. With both, `jsonwebtoken` panics at the
+first token. Features add up across a dependency graph, so every crate that brings
 in `turul-mcp-oauth`, `turul-jwt-validator` or `jsonwebtoken` must agree. That
 includes your own direct dependency on `turul-jwt-validator`, whose default is
-also `aws_lc_rs`. A `turul-mcp-server` with `ext-tasks` forwards the same two
-feature names: set `default-features = false` there too.
+also `aws_lc_rs`.
 
 If you cannot control the graph, install a provider at startup with
 `jsonwebtoken::crypto::aws_lc::DEFAULT_PROVIDER.install_default()` (or the

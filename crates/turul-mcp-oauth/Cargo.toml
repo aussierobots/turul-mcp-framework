@@ -18,9 +18,9 @@ categories = ["network-programming"]
 # default-features = false, the spec arrives via feature unification with
 # the dependent's own choice.
 default = ["protocol-2026-07-28", "aws_lc_rs"]
-# JWT crypto backend, forwarded to turul-jwt-validator. Exactly one must be on:
-# the validator exports nothing without one. RustCrypto needs
-# default-features = false on the consumer.
+# JWT crypto backend, forwarded to turul-jwt-validator. Validating tokens needs
+# exactly one; without any, only the types are usable and `hardened_validator`
+# returns an error. RustCrypto needs default-features = false on the consumer.
 aws_lc_rs = ["turul-jwt-validator/aws_lc_rs"]
 rust_crypto = ["turul-jwt-validator/rust_crypto"]
 protocol-2025-11-25 = [
@@ -36,7 +36,9 @@ protocol-2026-07-28 = [
 turul-http-mcp-server = { path = "../turul-http-mcp-server", version = "0.4.18", default-features = false, features = ["sse"] }
 turul-mcp-session-storage = { path = "../turul-mcp-session-storage", version = "0.4.6", default-features = false, features = ["in-memory"] }
 
-turul-jwt-validator.workspace = true
+# `jwks` alone provides the validator types, so a dependent that needs only those
+# compiles without choosing a crypto backend.
+turul-jwt-validator = { workspace = true, features = ["jwks"] }
 
 async-trait.workspace = true
 bytes.workspace = true

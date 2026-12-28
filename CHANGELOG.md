@@ -18,16 +18,19 @@ this line's versioning rule. `cargo update` will take them.
 ### Changed
 
 - **Breaking: the JWT crypto backend is AWS-LC by default**
-  ([ADR-032](docs/adr/032-adopt-turul-jwt-validator.md)). `turul-mcp-oauth`,
-  `turul-mcp-client` and `turul-mcp-server` have `aws_lc_rs` (default) and
-  `rust_crypto` features. With the previous fixed RustCrypto backend, an
-  application that also used an AWS-LC library panicked at its first token.
-- **Breaking: a dependent that sets `default-features = false`** on
-  `turul-mcp-oauth`, or on `turul-mcp-server` with `ext-tasks`, must now name a
-  backend or `turul-mcp-oauth` does not compile. On `turul-mcp-client` with
-  `oauth-client-credentials`, it must name one or the first signature panics.
+  ([ADR-032](docs/adr/032-adopt-turul-jwt-validator.md)). `turul-mcp-oauth` and
+  `turul-mcp-client` have `aws_lc_rs` (default) and `rust_crypto` features. With
+  the previous fixed RustCrypto backend, an application that also used an AWS-LC
+  library panicked at its first token.
+- **Breaking: a dependent that sets `default-features = false`** and validates
+  tokens with `turul-mcp-oauth` must now name a backend, or `hardened_validator`
+  and `oauth_resource_server` return `OAuthError::InvalidConfiguration`. A
+  validator built with `JwtValidator::new` panics at its first token instead. On
+  `turul-mcp-client` with `oauth-client-credentials`, name one or the first
+  signature panics. `turul-mcp-server` with `ext-tasks` needs no change.
 - **Breaking: `turul_mcp_oauth::Algorithm` is now
-  `turul_jwt_validator::Algorithm`**, not `jsonwebtoken::Algorithm`.
+  `turul_jwt_validator::Algorithm`**, not `jsonwebtoken::Algorithm`. It has only
+  `RS256`, `RS384`, `RS512`, `ES256` and `ES384`, and is `#[non_exhaustive]`.
 - **Breaking: `turul-jwt-validator` 0.4 and `jsonwebtoken` 12.** The `Algorithm`
   and `EncodingKey` that `turul-mcp-client` re-exports are the version 12 types,
   and `EncodingKey::from_secret` now returns a `Result`. The minimum Rust

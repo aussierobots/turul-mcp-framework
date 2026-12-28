@@ -20,11 +20,7 @@ features = ["sqlite", "postgres", "dynamodb", "dynamic-tools", "ext-tasks", "ext
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
-default = ["http", "sse", "protocol-2026-07-28", "aws_lc_rs"]
-# JWT crypto backend for ext-tasks (turul-mcp-oauth's feature of the same name;
-# `?` so choosing one never pulls oauth in). RustCrypto needs default-features = false.
-aws_lc_rs = ["turul-mcp-oauth?/aws_lc_rs"]
-rust_crypto = ["turul-mcp-oauth?/rust_crypto"]
+default = ["http", "sse", "protocol-2026-07-28"]
 protocol-2025-11-25 = ["turul-mcp-derive/protocol-2025-11-25", "turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-builders/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25", "dep:turul-mcp-task-storage", "turul-mcp-task-storage/protocol-2025-11-25", "turul-http-mcp-server?/protocol-2025-11-25", "turul-mcp-session-storage/in-memory", "turul-mcp-task-storage/in-memory"]
 protocol-2026-07-28 = ["turul-mcp-derive/protocol-2026-07-28", "turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-builders/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "turul-http-mcp-server?/protocol-2026-07-28", "turul-mcp-session-storage/in-memory", "dep:turul-mcp-schema-validation"]
 http = ["turul-http-mcp-server"]

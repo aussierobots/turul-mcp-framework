@@ -131,9 +131,8 @@ The complete surface this change touches:
 
    | Crate | `aws_lc_rs` / `rust_crypto` forward to |
    |---|---|
-   | `turul-mcp-oauth` | `turul-jwt-validator/<backend>` |
+   | `turul-mcp-oauth` | `turul-jwt-validator/<backend>`; `jwks` is always on, so the types compile without a backend |
    | `turul-mcp-client` | `jsonwebtoken?/<backend>`; the optional dependency is not enabled by choosing a backend, so `oauth-client-credentials` stays opt-in |
-   | `turul-mcp-server` | `turul-mcp-oauth?/<backend>`; `ext-tasks` needs oauth only for `TokenClaims` but oauth compiles nothing without a backend |
 
    Why: `jsonwebtoken` selects a backend automatically only when exactly one is
    enabled. An application combining this framework (RustCrypto) with
@@ -143,9 +142,12 @@ The complete surface this change touches:
    frameworks. Enabling both backends in one build is still a consumer error
    and is documented as such.
 
-   Verified on 2026-12-29: with no backend, `turul-jwt-validator` 0.4.0 exports
-   neither `JwtValidator` nor `TokenClaims`, so `turul-mcp-oauth` cannot compile
-   without one of the two features.
+   `turul-mcp-server` has no backend feature: `ext-tasks` uses oauth only for
+   `TokenClaims`. That needs `turul-mcp-oauth` to compile with no backend, and
+   so does `turul-mcp-server` 0.4.26, already published, which takes oauth 0.4.10
+   through its `^0.4.9` requirement with default features off. Without a backend
+   `hardened_validator` returns `InvalidConfiguration`, so a missing choice fails
+   at setup rather than panicking at the first token.
 
 5. **Workspace `jsonwebtoken` moves 10 → 11.** This is forced, not optional —
    see Constraints.

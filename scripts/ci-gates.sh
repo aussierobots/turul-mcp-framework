@@ -70,7 +70,7 @@ gate_default() {
   run "MCP Apps client (opt-in ext-apps feature)" cargo test -p turul-mcp-client --features ext-apps --test ext_apps_client_2026
   run "2026 client example (pairs with minimal-server)" cargo build -p streamable-http-client
   run "client-using examples (not in default-members)" cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
-  run "Tasks extension (SEP-2663, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks,aws_lc_rs --test ext_tasks_2026
+  run "Tasks extension (SEP-2663, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
   run "Skills extension (SEP-2640, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-skills --test ext_skills_2026
   run "Skills extension client (SEP-2640, opt-in feature)" cargo test -p turul-mcp-client --features ext-skills --test ext_skills_client_2026
   run "OAuth Client Credentials client (opt-in feature)" cargo test -p turul-mcp-client --features oauth-client-credentials --lib --test oauth_client_credentials

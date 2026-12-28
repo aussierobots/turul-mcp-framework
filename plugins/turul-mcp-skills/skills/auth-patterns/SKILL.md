@@ -99,7 +99,7 @@ let validator = Arc::new(
     hardened_validator(
         "https://auth.example.com/.well-known/jwks.json",
         "my-custom-audience",  // Audience is ALWAYS required
-    )
+    )?
     .with_issuer("https://auth.example.com")
     .with_algorithms(vec![
         turul_mcp_oauth::Algorithm::RS256,
