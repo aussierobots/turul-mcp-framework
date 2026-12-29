@@ -361,11 +361,8 @@ let cancelled = client.cancel_task(&task.task_id).await?;
 ### Stream Handler
 
 ```rust
-// Access the stream handler for server events
-let stream_handler = client.stream_handler().await;
-
-// The stream handler processes server-sent events automatically
-// This is primarily for internal use and advanced scenarios
+// Register callbacks for what the server sends
+client.stream_handler().await.on_notification(|message| println!("{message}"));
 ```
 
 ## Protocol Headers

@@ -280,8 +280,9 @@ McpClientBuilder::http_client(Arc<dyn turul_http::HttpClient>)
 | `SessionContext::should_log_sync`, which blocks a worker thread | removed; `should_log().await` |
 | `McpClientBuilder::build() -> McpClient`, which panics on a bad setup | `McpClientResult<McpClient>` |
 | `Transport::send_request_streaming`, `EventReceiver` | a boxed `Stream` of messages |
-| `McpClient::stream_handler`, `StreamHandler::{set_receiver, set_response_sender}` | private |
-| `McpClientError::Connection(reqwest::Error)` | an error of ours that keeps the cause as its source |
+| `McpClient::stream_handler`, which returns a tokio `MutexGuard` | returns a guard that derefs to `StreamHandler`; it is where callbacks are registered |
+| `StreamHandler::{set_receiver, set_response_sender, start}` | private |
+| `McpClientError::Connection(reqwest::Error)` | removed; nothing produced it |
 
 ### 9. What still needs Tokio
 
@@ -397,3 +398,8 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
 - **2026-12-29**: Client transport as built: `http_client`, the `reqwest` feature
   and a fallible `build()`. Configured headers and URL credentials are decided for
   the turul-http exchange.
+- **2026-12-29**: Client public API as built. `stream_handler` stays public, since it
+  is the only way to register request and connection callbacks. `Connection` is
+  removed. Streams are read as they are asked for, so dropping one closes its
+  reply, and a reply is read to its end after its response so that the connection
+  is used again.

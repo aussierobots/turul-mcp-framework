@@ -21,11 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`McpClientBuilder::build()` returns `McpClientResult<McpClient>`.** What it
   panicked on (no transport or URL, a rejected URL, OAuth credentials on a
   transport that cannot use them) is now an error. Add `?`.
+- **Client streams are `Stream`s, not tokio channels.**
+  `Transport::send_request_streaming` returns a `MessageStream` and
+  `start_event_listener` an `EventReceiver`, both boxed streams: read them with
+  `StreamExt::next`. `McpClient::stream_handler` returns a guard that derefs to
+  `StreamHandler`, whose `set_receiver`, `set_response_sender` and `start` are
+  private. `McpClientError::Connection` is removed; the client never produced it.
 - **reqwest is the client feature `reqwest`**, on by default. A build with
   `default-features = false` adds `"reqwest"`, on wasm32 too, or passes its own
   client to `McpClientBuilder::http_client`. `HttpTransport::{new, with_config,
-  with_client}`, `TransportFactory`, `SseTransport` and
-  `McpClientError::Connection` need the feature.
+  with_client}`, `TransportFactory` and `SseTransport` need the feature.
 - **A Lambda server runs inside a `turul-rt` runtime** (2026-07-28). Use
   `#[turul_rt::main(backend = "tokio")]`; `handler()` returns an error outside one.
   The body of a streamed response is `LambdaStreamingBody`, whose error is
@@ -70,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Dropping a `SubscriptionStream` closes its connection at once** (client). A
+  reader task kept the reply open until the server next sent something, so an
+  abandoned subscription stayed open on a quiet server.
 - **`resources/read` no longer keeps an entry for every request** (2026-07-28).
   The rate limiter filed each request under its session id, so memory grew by
   about 200 bytes per read, without authentication being needed.

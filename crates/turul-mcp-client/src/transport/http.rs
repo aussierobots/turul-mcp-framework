@@ -3,6 +3,7 @@
 use crate::rt::Instant;
 use bytes::Bytes;
 use futures::Stream;
+use futures::StreamExt;
 #[cfg(feature = "oauth-client-credentials")]
 use http::StatusCode;
 use http::header::{AUTHORIZATION, HeaderName, HeaderValue};
@@ -10,6 +11,7 @@ use http::{HeaderMap, Method};
 #[cfg(feature = "reqwest")]
 use reqwest::Client;
 use serde_json::{Deserializer, Value};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,12 +23,14 @@ use url::Url;
 
 #[cfg(feature = "reqwest")]
 use super::exchange::Reqwest;
-use super::exchange::{Call, Exchange, REQUEST_TIMEOUT, Reply, SharedClient, Turul, shared};
+use super::exchange::{
+    BodyStream, Call, Exchange, REQUEST_TIMEOUT, Reply, SharedClient, Turul, shared,
+};
 use crate::config::ConnectionConfig;
 use crate::error::{McpClientResult, TransportError};
 use crate::transport::{
-    ConnectionInfo, EventReceiver, ServerEvent, Transport, TransportCapabilities,
-    TransportStatistics, TransportType,
+    ConnectionInfo, EventReceiver, MessageStream, ServerEvent, Transport, TransportCapabilities,
+    TransportStatistics, TransportType, event_stream,
 };
 
 /// Accept header for MCP POST requests; the spec requires both media types.
@@ -879,10 +883,7 @@ impl Transport for HttpTransport {
         Ok(result)
     }
 
-    async fn send_request_streaming(
-        &self,
-        request: Value,
-    ) -> McpClientResult<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+    async fn send_request_streaming(&self, request: Value) -> McpClientResult<MessageStream> {
         if !self.is_connected() {
             return Err(TransportError::ConnectionFailed("Not connected".to_string()).into());
         }
@@ -908,29 +909,7 @@ impl Transport for HttpTransport {
             .await
             .map_err(|_| crate::error::McpClientError::Timeout)??;
 
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        rt.spawn(async move {
-            use futures::StreamExt;
-            let mut stream = response.body;
-            let mut buffer = String::new();
-            while let Some(chunk) = stream.next().await {
-                let Ok(chunk) = chunk else { break };
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buffer.find("\n\n") {
-                    let event: String = buffer.drain(..pos + 2).collect();
-                    for line in event.lines() {
-                        if let Some(data) = line.strip_prefix("data: ")
-                            && let Ok(json) = serde_json::from_str::<Value>(data)
-                            && tx.send(json).is_err()
-                        {
-                            // Receiver dropped: the subscription is cancelled.
-                            return;
-                        }
-                    }
-                }
-            }
-        });
-        Ok(rx)
+        Ok(sse_messages(response.body))
     }
 
     async fn send_request_with_extra_headers(
@@ -1146,7 +1125,7 @@ impl Transport for HttpTransport {
 
         if !self.is_connected() {
             warn!("Not connected - event listener will be inactive");
-            return Ok(rx);
+            return Ok(event_stream(rx));
         }
 
         // 2026-07-28 deleted the GET SSE stream from Streamable HTTP: a
@@ -1154,7 +1133,7 @@ impl Transport for HttpTransport {
         // arrive on the POST response stream and on `subscriptions/listen`.
         if !self.uses_session_header() {
             debug!("GET SSE listener not started: 2026-07-28 has no GET stream");
-            return Ok(rx);
+            return Ok(event_stream(rx));
         }
 
         // The listener serves 2025-11-25 only, which wasm32 does not build.
@@ -1460,7 +1439,7 @@ impl Transport for HttpTransport {
 
             info!("SSE event listener started successfully");
         }
-        Ok(rx)
+        Ok(event_stream(rx))
     }
 
     fn connection_info(&self) -> ConnectionInfo {
@@ -1523,6 +1502,36 @@ impl Transport for HttpTransport {
     fn statistics(&self) -> TransportStatistics {
         self.stats.lock().clone()
     }
+}
+
+/// The JSON messages of an SSE reply, read as they are asked for, so that dropping the
+/// stream closes the reply.
+fn sse_messages(body: BodyStream) -> MessageStream {
+    let state = (body, String::new(), VecDeque::new());
+    let messages = futures::stream::unfold(state, |(mut body, mut text, mut ready)| async move {
+        loop {
+            if let Some(message) = ready.pop_front() {
+                return Some((message, (body, text, ready)));
+            }
+            if let Some(end) = text.find("\n\n") {
+                let event: String = text.drain(..end + 2).collect();
+                ready.extend(
+                    event
+                        .lines()
+                        .filter_map(|line| line.strip_prefix("data: "))
+                        .filter_map(|data| serde_json::from_str::<Value>(data).ok()),
+                );
+                continue;
+            }
+            let chunk = body.next().await?.ok()?;
+            text.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .fuse();
+    #[cfg(not(target_arch = "wasm32"))]
+    return messages.boxed();
+    #[cfg(target_arch = "wasm32")]
+    return messages.boxed_local();
 }
 
 /// The endpoint as a URL, which must be `http` or `https`.
@@ -1694,8 +1703,11 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(events.recv().await, Some(serde_json::json!(1)));
-        assert_eq!(events.recv().await, Some(serde_json::json!(2)));
+        assert_eq!(events.next().await, Some(serde_json::json!(1)));
+        assert_eq!(events.next().await, Some(serde_json::json!(2)));
+        // An ended stream stays ended.
+        assert_eq!(events.next().await, None);
+        assert_eq!(events.next().await, None);
         server.shutdown(Duration::ZERO).await;
     }
 
@@ -1893,10 +1905,10 @@ mod tests {
         // Verify progress notifications were captured (with timeout to avoid hanging)
         use tokio::time::{Duration, timeout};
 
-        let event1 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event1 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(event1.is_ok() && event1.unwrap().is_some());
 
-        let event2 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event2 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(event2.is_ok() && event2.unwrap().is_some());
     }
 
@@ -1955,20 +1967,20 @@ mod tests {
         // Verify queued events are replayed (with timeout to avoid hanging)
         use tokio::time::{Duration, timeout};
 
-        let event1 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event1 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(
             event1.is_ok() && event1.unwrap().is_some(),
             "Should replay first queued event"
         );
 
-        let event2 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event2 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(
             event2.is_ok() && event2.unwrap().is_some(),
             "Should replay second queued event"
         );
 
         // Verify no more events (queue should be empty after replay)
-        let no_more_events = timeout(Duration::from_millis(50), events.recv()).await;
+        let no_more_events = timeout(Duration::from_millis(50), events.next()).await;
         assert!(
             no_more_events.is_err(),
             "Should not have any more events after replay"

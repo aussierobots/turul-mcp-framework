@@ -3,6 +3,7 @@
 use crate::rt::Rt;
 use crate::transport::exchange::{SharedClient, shared};
 use crate::transport::http::HttpTransport;
+use futures::StreamExt;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -13,7 +14,7 @@ use crate::config::ClientConfig;
 use crate::error::{McpClientError, McpClientResult, SessionError};
 use crate::session::{SessionManager, SessionState};
 use crate::streaming::StreamHandler;
-use crate::transport::BoxedTransport;
+use crate::transport::{BoxedTransport, MessageStream};
 
 // Re-export protocol types for convenience
 use turul_mcp_protocol_2025_11_25::completion::{
@@ -1319,7 +1320,7 @@ impl McpClient {
             // The server MUST send the acknowledgement first.
             let ack = self
                 .rt
-                .timeout(self.config.timeouts.request, receiver.recv())
+                .timeout(self.config.timeouts.request, receiver.next())
                 .await
                 .map_err(|_| McpClientError::Timeout)?
                 .ok_or_else(|| {
@@ -1425,7 +1426,7 @@ impl McpClient {
                 let remaining = deadline.saturating_duration_since(self.rt.now());
                 let frame = self
                     .rt
-                    .timeout(remaining, receiver.recv())
+                    .timeout(remaining, receiver.next())
                     .await
                     .map_err(|_| McpClientError::Timeout)?
                     .ok_or_else(|| {
@@ -1438,6 +1439,7 @@ impl McpClient {
                     continue;
                 }
                 if let Some(err) = frame.get("error") {
+                    self.finish_reading(receiver);
                     return Err(McpClientError::server_error(
                         err.get("code").and_then(|c| c.as_i64()).unwrap_or(0) as i32,
                         err.get("message")
@@ -1447,6 +1449,7 @@ impl McpClient {
                     ));
                 }
                 if frame.get("result").is_some() {
+                    self.finish_reading(receiver);
                     return crate::protocol::v2026_07_28::parse_call_tool(
                         frame.get("result").unwrap_or(&Value::Null),
                     );
@@ -2485,8 +2488,19 @@ impl McpClient {
         }
     }
 
+    /// Reads what is left of a reply whose response has arrived, so that its connection
+    /// can carry another request.
+    #[cfg(any(feature = "client-bilingual", feature = "client-2026-07-28-only"))]
+    fn finish_reading(&self, mut messages: MessageStream) {
+        let rt = self.rt.clone();
+        self.rt.spawn(async move {
+            let rest = async { while messages.next().await.is_some() {} };
+            let _ = rt.timeout(std::time::Duration::from_secs(5), rest).await;
+        });
+    }
+
     /// Get stream handler for event callbacks
-    pub async fn stream_handler(&self) -> tokio::sync::MutexGuard<'_, StreamHandler> {
+    pub async fn stream_handler(&self) -> impl std::ops::Deref<Target = StreamHandler> + '_ {
         self.stream_handler.lock().await
     }
 
@@ -2843,13 +2857,13 @@ pub struct SubscriptionStream {
     /// stream — the id [`McpClient::cancel_request`] takes to close it
     /// explicitly.
     request_id: Option<String>,
-    receiver: tokio::sync::mpsc::UnboundedReceiver<Value>,
+    receiver: MessageStream,
 }
 
 impl SubscriptionStream {
     /// Next notification on the stream (`None` when the server closes it).
     pub async fn next(&mut self) -> Option<Value> {
-        self.receiver.recv().await
+        self.receiver.next().await
     }
 
     /// JSON-RPC id of the `subscriptions/listen` request that opened this
@@ -3039,6 +3053,7 @@ mod tests {
             self.event_rx
                 .lock()
                 .take()
+                .map(crate::transport::event_stream)
                 .ok_or_else(|| McpClientError::generic("Event listener already started"))
         }
 
@@ -3457,6 +3472,7 @@ mod tests {
             self.event_rx
                 .lock()
                 .take()
+                .map(crate::transport::event_stream)
                 .ok_or_else(|| McpClientError::generic("Event listener already started"))
         }
 

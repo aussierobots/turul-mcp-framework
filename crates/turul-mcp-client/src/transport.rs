@@ -1,5 +1,6 @@
 //! Transport layer for the MCP client: the [`Transport`] trait and its HTTP and SSE implementations.
 
+use futures::StreamExt;
 use serde_json::Value;
 use std::collections::HashMap;
 use url::Url;
@@ -115,15 +116,12 @@ pub trait Transport: Send + Sync {
 
     /// Opens a long-lived streaming request (2026-07-28 `subscriptions/listen`).
     ///
-    /// POSTs the request and returns a channel of the JSON payloads arriving on
-    /// the response's SSE stream, in order. Dropping the receiver closes the
-    /// stream (Streamable HTTP: closing the response stream IS cancellation).
+    /// POSTs the request and returns the JSON payloads arriving on the response's
+    /// SSE stream, in order. Dropping it closes the stream (Streamable HTTP:
+    /// closing the response stream IS cancellation).
     /// The default implementation is unsupported; only the Streamable HTTP
     /// transport overrides it.
-    async fn send_request_streaming(
-        &self,
-        _request: Value,
-    ) -> McpClientResult<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+    async fn send_request_streaming(&self, _request: Value) -> McpClientResult<MessageStream> {
         Err(crate::error::TransportError::Http(
             "this transport does not support streaming requests".to_string(),
         )
@@ -247,8 +245,26 @@ pub trait Transport: Send + Sync {
 /// Boxed [`Transport`] trait object.
 pub type BoxedTransport = Box<dyn Transport>;
 
-/// Receiver for server-initiated events.
-pub type EventReceiver = tokio::sync::mpsc::UnboundedReceiver<ServerEvent>;
+/// The messages of a streaming request's reply.
+#[cfg(not(target_arch = "wasm32"))]
+pub type MessageStream = futures::stream::BoxStream<'static, Value>;
+/// The messages of a streaming request's reply. A browser's reply body is not `Send`.
+#[cfg(target_arch = "wasm32")]
+pub type MessageStream = futures::stream::LocalBoxStream<'static, Value>;
+
+/// Server-initiated events, as they arrive.
+pub type EventReceiver = futures::stream::BoxStream<'static, ServerEvent>;
+
+/// What a transport puts in the channel, as an [`EventReceiver`].
+pub(crate) fn event_stream(
+    receiver: tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
+) -> EventReceiver {
+    futures::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|event| (event, receiver))
+    })
+    .fuse()
+    .boxed()
+}
 
 /// Events initiated by the server or the transport.
 #[derive(Debug, Clone)]

@@ -5,9 +5,11 @@
 ))]
 
 use std::future::ready;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use futures::StreamExt;
 use futures_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use futures_rustls::rustls::{ClientConfig as TlsClient, RootCertStore, ServerConfig, crypto};
 use serde_json::json;
@@ -16,7 +18,8 @@ use turul_http::hyper::{Client, Server};
 use turul_http::tls::{TlsConnector, TlsListener};
 use turul_http::{Body, HttpClient, HttpError, SendOptions, TcpConnector};
 use turul_mcp_client::config::ClientConfig;
-use turul_mcp_client::{McpClient, McpClientBuilder, McpClientError};
+use turul_mcp_client::transport::HttpTransport;
+use turul_mcp_client::{McpClient, McpClientBuilder, McpClientError, Transport};
 use turul_mcp_derive::McpTool;
 use turul_mcp_server::prelude::*;
 use turul_mcp_server::turul_http_mcp_server::notification_bridge::SharedNotificationBroadcaster;
@@ -172,6 +175,71 @@ async fn the_suite_over_turul_http_on_the_native_backend() {
     server.shutdown().await;
 }
 
+/// Forwards to `port`, counting the connections it takes.
+async fn counting_proxy(port: u16) -> (u16, Arc<AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let own = listener.local_addr().unwrap().port();
+    let count = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&count);
+    tokio::spawn(async move {
+        while let Ok((mut from, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut to = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .unwrap();
+                tokio::io::copy_bidirectional(&mut from, &mut to).await.ok();
+            });
+        }
+    });
+    (own, count)
+}
+
+/// A call that was answered with a stream leaves its connection for the next one.
+async fn a_streamed_reply_leaves_its_connection(client: McpClient, count: Arc<AtomicUsize>) {
+    client.connect().await.unwrap();
+    let call = async || {
+        client
+            .call_tool_with_progress("progress", json!({}), json!("p"), |_| {})
+            .await
+            .unwrap();
+        let runtime = RuntimeHandle::current();
+        runtime
+            .sleep_until(runtime.now() + Duration::from_millis(200))
+            .await;
+    };
+    call().await;
+    let opened = count.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        call().await;
+    }
+    assert_eq!(count.load(Ordering::SeqCst), opened, "new connections");
+    client.disconnect().await.unwrap();
+}
+
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
+async fn a_streamed_reply_leaves_its_connection_over_reqwest() {
+    let (listener, port) = listener().await;
+    let server = server().serve(listener).await.unwrap();
+    let (proxy, count) = counting_proxy(port).await;
+    let url = format!("http://127.0.0.1:{proxy}/mcp");
+    a_streamed_reply_leaves_its_connection(builder(&url).build().unwrap(), count).await;
+    server.shutdown().await;
+}
+
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
+async fn a_streamed_reply_leaves_its_connection_over_turul_http() {
+    let (listener, port) = listener().await;
+    let server = server().serve(listener).await.unwrap();
+    let (proxy, count) = counting_proxy(port).await;
+    let url = format!("http://127.0.0.1:{proxy}/mcp");
+    let client = builder(&url).http_client(turul_client()).build().unwrap();
+    a_streamed_reply_leaves_its_connection(client, count).await;
+    server.shutdown().await;
+}
+
 /// A server's configuration with a fresh certificate for `localhost`, and a client's that
 /// trusts it.
 fn tls() -> (Arc<ServerConfig>, Arc<TlsClient>) {
@@ -272,6 +340,61 @@ async fn configured_headers_go_with_a_request_and_give_way_to_the_transports_own
     assert_eq!(versions.len(), 1, "{versions:?}");
     assert_ne!(versions[0], "bogus");
     server.shutdown(Duration::ZERO).await;
+}
+
+/// Answers with one message, then waits for the client to go away. `gone` hears of it.
+async fn silent_stream() -> (Server, String, tokio::sync::mpsc::UnboundedReceiver<()>) {
+    let (gone, heard) = tokio::sync::mpsc::unbounded_channel();
+    let (listener, port) = listener().await;
+    let server = Server::builder()
+        .listener(listener)
+        .handler(move |_request: Request<Body>, _context| {
+            let gone = gone.clone();
+            async move {
+                let (sender, body) = Body::channel(1, 64);
+                RuntimeHandle::current().spawn(async move {
+                    sender.send("data: 1\n\n".into()).await.ok();
+                    sender.closed().await;
+                    gone.send(()).ok();
+                });
+                Response::new(body)
+            }
+        })
+        .build()
+        .unwrap();
+    (server, format!("http://127.0.0.1:{port}/mcp"), heard)
+}
+
+/// Dropping a stream closes its connection, with nothing more from the server.
+async fn dropping_a_stream_closes_it(server: Server, transport: HttpTransport, gone: Gone) {
+    let mut gone = gone;
+    transport.connect().await.unwrap();
+    let mut messages = transport
+        .send_request_streaming(json!({ "method": "subscriptions/listen", "params": {} }))
+        .await
+        .unwrap();
+    assert_eq!(messages.next().await, Some(json!(1)));
+    drop(messages);
+    RuntimeHandle::current()
+        .timeout(Duration::from_secs(5), gone.recv())
+        .await
+        .expect("the server never saw the connection close");
+    server.shutdown(Duration::ZERO).await;
+}
+
+type Gone = tokio::sync::mpsc::UnboundedReceiver<()>;
+
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
+async fn dropping_a_stream_closes_it_over_reqwest() {
+    let (server, url, gone) = silent_stream().await;
+    dropping_a_stream_closes_it(server, HttpTransport::new(&url).unwrap(), gone).await;
+}
+
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
+async fn dropping_a_stream_closes_it_over_turul_http() {
+    let (server, url, gone) = silent_stream().await;
+    let transport = HttpTransport::with_http_client(&url, turul_client()).unwrap();
+    dropping_a_stream_closes_it(server, transport, gone).await;
 }
 
 /// An `HttpClient` that is never asked anything.

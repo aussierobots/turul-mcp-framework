@@ -1,5 +1,6 @@
 //! Dispatches server-initiated events to client callbacks and tracks long-running operation progress.
 
+use futures::StreamExt;
 use serde_json::Value;
 use std::sync::Arc;
 use tokio::sync::mpsc;
@@ -7,19 +8,26 @@ use tracing::{debug, info, warn};
 
 use crate::error::{McpClientError, McpClientResult};
 use crate::rt::Rt;
-use crate::transport::ServerEvent;
+use crate::transport::{EventReceiver, ServerEvent};
 
 /// Dispatches server events received from a transport to registered callbacks.
-#[derive(Debug)]
 pub struct StreamHandler {
     /// Event receiver from transport
-    event_receiver: Option<mpsc::UnboundedReceiver<ServerEvent>>,
+    event_receiver: Option<EventReceiver>,
     /// Event callbacks
     callbacks: Arc<parking_lot::Mutex<StreamCallbacks>>,
     /// Channel for sending JSON-RPC responses back to the server
     response_sender: Option<mpsc::UnboundedSender<Value>>,
     /// Where the task that reads the events runs
     rt: Rt,
+}
+
+impl std::fmt::Debug for StreamHandler {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamHandler")
+            .field("callbacks", &self.callbacks)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Type alias for request handler callback
@@ -70,12 +78,12 @@ impl StreamHandler {
     }
 
     /// Sets the event receiver taken from the transport.
-    pub fn set_receiver(&mut self, receiver: mpsc::UnboundedReceiver<ServerEvent>) {
+    pub(crate) fn set_receiver(&mut self, receiver: EventReceiver) {
         self.event_receiver = Some(receiver);
     }
 
     /// Sets the channel for sending JSON-RPC responses back to the server.
-    pub fn set_response_sender(&mut self, sender: mpsc::UnboundedSender<Value>) {
+    pub(crate) fn set_response_sender(&mut self, sender: mpsc::UnboundedSender<Value>) {
         self.response_sender = Some(sender);
     }
 
@@ -124,7 +132,7 @@ impl StreamHandler {
     /// # Errors
     ///
     /// Returns a generic [`McpClientError`] if no event receiver was set with `set_receiver`.
-    pub async fn start(&mut self) -> McpClientResult<()> {
+    pub(crate) async fn start(&mut self) -> McpClientResult<()> {
         let mut receiver = self
             .event_receiver
             .take()
@@ -136,7 +144,7 @@ impl StreamHandler {
         self.rt.spawn(async move {
             info!("Stream handler started");
 
-            while let Some(event) = receiver.recv().await {
+            while let Some(event) = receiver.next().await {
                 debug!(event = ?event, "Received server event");
 
                 let callbacks = callbacks.lock();
@@ -346,6 +354,9 @@ impl ProgressTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transport::event_stream;
+    use serde_json::json;
+    use std::sync::Mutex;
 
     #[test]
     fn test_progress_tracker() {
@@ -387,7 +398,7 @@ mod tests {
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
 
         let mut handler = StreamHandler::new();
-        handler.set_receiver(event_rx);
+        handler.set_receiver(event_stream(event_rx));
         handler.set_response_sender(response_tx);
 
         handler.on_request(|_req| Ok(serde_json::json!({"status": "ok"})));
@@ -421,7 +432,7 @@ mod tests {
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
 
         let mut handler = StreamHandler::new();
-        handler.set_receiver(event_rx);
+        handler.set_receiver(event_stream(event_rx));
         handler.set_response_sender(response_tx);
 
         handler.on_request(|_req| Err("something went wrong".to_string()));
@@ -453,7 +464,7 @@ mod tests {
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
 
         let mut handler = StreamHandler::new();
-        handler.set_receiver(event_rx);
+        handler.set_receiver(event_stream(event_rx));
         handler.set_response_sender(response_tx);
         // No on_request callback registered
 
@@ -483,7 +494,7 @@ mod tests {
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
 
         let mut handler = StreamHandler::new();
-        handler.set_receiver(event_rx);
+        handler.set_receiver(event_stream(event_rx));
         handler.set_response_sender(response_tx);
 
         let callback_called = Arc::new(parking_lot::Mutex::new(false));
@@ -527,7 +538,7 @@ mod tests {
         let (response_tx, mut response_rx) = mpsc::unbounded_channel();
 
         let mut handler = StreamHandler::new();
-        handler.set_receiver(event_rx);
+        handler.set_receiver(event_stream(event_rx));
         handler.set_response_sender(response_tx);
 
         handler.on_request(|_req| Ok(serde_json::json!({"handled": true})));
@@ -551,5 +562,104 @@ mod tests {
             result.is_err(),
             "no response should be sent for request with null id"
         );
+    }
+
+    /// Pipeline test: multiple server requests in sequence produce correctly correlated responses.
+    #[tokio::test]
+    async fn test_server_request_response_pipeline_multiple_requests() {
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (response_tx, mut response_rx) = mpsc::unbounded_channel::<Value>();
+
+        let mut handler = StreamHandler::new();
+        handler.set_receiver(event_stream(event_rx));
+        handler.set_response_sender(response_tx);
+
+        let call_count = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let call_count_clone = Arc::clone(&call_count);
+
+        handler.on_request(move |_request| {
+            let n = call_count_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(json!({"call_number": n}))
+        });
+
+        handler.start().await.unwrap();
+
+        // Send three requests with different id types
+        for (i, id) in [json!("alpha"), json!(99), json!("omega")]
+            .iter()
+            .enumerate()
+        {
+            event_tx
+                .send(ServerEvent::Request(json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "method": "sampling/createMessage",
+                    "params": {"seq": i}
+                })))
+                .unwrap();
+        }
+
+        // Collect three responses
+        let mut responses = Vec::new();
+        for _ in 0..3 {
+            let resp = tokio::time::timeout(std::time::Duration::from_secs(2), response_rx.recv())
+                .await
+                .expect("timed out")
+                .expect("channel closed");
+            responses.push(resp);
+        }
+
+        // Verify ids match and call_number increments
+        assert_eq!(responses[0]["id"], "alpha");
+        assert_eq!(responses[0]["result"]["call_number"], 0);
+        assert_eq!(responses[1]["id"], 99);
+        assert_eq!(responses[1]["result"]["call_number"], 1);
+        assert_eq!(responses[2]["id"], "omega");
+        assert_eq!(responses[2]["result"]["call_number"], 2);
+    }
+
+    /// Pipeline test: ServerEvent::Response (id-only) does NOT trigger callback or response.
+    #[tokio::test]
+    async fn test_response_event_does_not_trigger_callback() {
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (response_tx, mut response_rx) = mpsc::unbounded_channel::<Value>();
+
+        let mut handler = StreamHandler::new();
+        handler.set_receiver(event_stream(event_rx));
+        handler.set_response_sender(response_tx);
+
+        let callback_called = Arc::new(Mutex::new(false));
+        let callback_called_clone = Arc::clone(&callback_called);
+
+        handler.on_request(move |_req| {
+            *callback_called_clone.lock().unwrap() = true;
+            Ok(json!({"should_not": "happen"}))
+        });
+
+        handler.start().await.unwrap();
+
+        // Send a Response event (id-only, no method) — this is a response to the
+        // client's own request, NOT a server-initiated request.
+        event_tx
+            .send(ServerEvent::Response(json!({
+                "jsonrpc": "2.0",
+                "id": "client-req-1",
+                "result": {"tools": []}
+            })))
+            .unwrap();
+
+        // Give handler time to process
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+        // Callback should NOT have been called
+        assert!(
+            !*callback_called.lock().unwrap(),
+            "Response event should not trigger request callback"
+        );
+
+        // No response should be emitted
+        let result =
+            tokio::time::timeout(std::time::Duration::from_millis(100), response_rx.recv()).await;
+        assert!(result.is_err(), "Response event should not produce a reply");
     }
 }
