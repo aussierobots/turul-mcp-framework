@@ -119,6 +119,8 @@ pub mod notifications;
 pub mod prompt;
 pub mod resource;
 pub mod roots;
+#[cfg(any(feature = "dynamic-tools", feature = "ext-tasks"))]
+mod rt;
 #[cfg(all(feature = "http", feature = "protocol-2026-07-28"))]
 mod running;
 #[cfg(feature = "protocol-2025-11-25")]

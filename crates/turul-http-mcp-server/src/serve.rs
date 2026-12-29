@@ -33,10 +33,6 @@ impl McpHandler {
             routes,
         }))
     }
-
-    pub(crate) async fn answer(&self, request: Request<Body>) -> Response<Body> {
-        self.0.answer(request).await
-    }
 }
 
 impl Handler for McpHandler {
@@ -45,8 +41,8 @@ impl Handler for McpHandler {
         request: Request<Body>,
         _cx: RequestContext,
     ) -> BoxFuture<'static, Response<Body>> {
-        let handler = self.clone();
-        Box::pin(async move { handler.answer(request).await })
+        let parts = Arc::clone(&self.0);
+        Box::pin(async move { parts.answer(request).await })
     }
 }
 

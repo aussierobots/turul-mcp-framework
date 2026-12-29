@@ -22,3 +22,13 @@ pub(crate) async fn timeout<F: Future>(limit: Duration, future: F) -> Option<F::
         .await
         .ok();
 }
+
+pub(crate) async fn sleep(duration: Duration) {
+    #[cfg(feature = "protocol-2025-11-25")]
+    tokio::time::sleep(duration).await;
+    #[cfg(feature = "protocol-2026-07-28")]
+    {
+        let runtime = turul_rt_core::RuntimeHandle::current();
+        runtime.sleep_until(runtime.now() + duration).await;
+    }
+}

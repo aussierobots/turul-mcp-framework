@@ -5,16 +5,23 @@
 
 #[cfg(feature = "protocol-2025-11-25")]
 use bytes::Bytes;
+#[cfg(feature = "protocol-2025-11-25")]
 use http_body_util::BodyExt;
 #[cfg(feature = "protocol-2025-11-25")]
 use http_body_util::Full;
+#[cfg(feature = "protocol-2025-11-25")]
 use hyper::server::conn::http1;
+#[cfg(feature = "protocol-2025-11-25")]
 use hyper::service::service_fn;
+#[cfg(feature = "protocol-2025-11-25")]
 use hyper::{Request, Response};
+#[cfg(feature = "protocol-2025-11-25")]
 use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::sync::Arc;
+#[cfg(feature = "protocol-2025-11-25")]
 use tokio::net::TcpListener;
+#[cfg(feature = "protocol-2025-11-25")]
 use tracing::{debug, error, info};
 
 use turul_mcp_protocol::McpError;
@@ -22,11 +29,13 @@ use turul_mcp_session_storage::InMemorySessionStorage;
 use turul_rpc::{JsonRpcDispatcher, JsonRpcHandler};
 
 #[cfg(feature = "protocol-2025-11-25")]
+use crate::Result;
+#[cfg(feature = "protocol-2025-11-25")]
 use crate::protocol::McpProtocolVersion;
 use crate::streamable_http::StreamableHttpHandler;
 #[cfg(feature = "protocol-2025-11-25")]
 use crate::{CorsLayer, SessionMcpHandler};
-use crate::{Result, StreamConfig, StreamManager};
+use crate::{StreamConfig, StreamManager};
 
 /// Configuration for the HTTP MCP server.
 #[derive(Debug, Clone)]
@@ -487,6 +496,7 @@ impl HttpMcpServer {
     /// Runs the server: binds the address (or takes the pre-bound listener) and
     /// serves connections until binding or accepting fails. On 2025-11-25 it
     /// also starts session cleanup.
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn run(&self) -> Result<()> {
         // Start session cleanup task
         #[cfg(feature = "protocol-2025-11-25")]
@@ -582,17 +592,6 @@ impl HttpMcpServer {
             storage_type: self.session_storage.backend_name().to_string(),
         }
     }
-}
-
-#[cfg(feature = "protocol-2026-07-28")]
-async fn handle_request(
-    req: Request<hyper::body::Incoming>,
-    handler: crate::McpHandler,
-) -> std::result::Result<Response<turul_http::Body>, std::convert::Infallible> {
-    let body = |b: hyper::body::Incoming| {
-        turul_http::Body::wrap(b.map_err(|e| turul_http::BodyError::Source(Box::new(e))))
-    };
-    Ok(handler.answer(req.map(body)).await)
 }
 
 /// Combined handler that routes requests by MCP protocol version.

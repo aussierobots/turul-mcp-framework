@@ -92,8 +92,10 @@ impl turul_http_mcp_server::ToolChangeNotifier for SessionManagerToolNotifier {
     }
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
+use crate::Result;
 use crate::session::{SessionContext, SessionManager};
-use crate::{McpServerBuilder, McpTool, Result, tool::tool_to_descriptor};
+use crate::{McpServerBuilder, McpTool, tool::tool_to_descriptor};
 use turul_rpc::JsonRpcHandler;
 
 use turul_mcp_protocol::McpError;
@@ -124,6 +126,8 @@ pub struct McpServer {
     task_runtime: Option<Arc<crate::task::runtime::TaskRuntime>>,
     #[cfg(feature = "ext-tasks")]
     ext_tasks_runtime: Option<Arc<crate::ext_tasks::ExtTasksRuntime>>,
+    #[cfg(feature = "ext-tasks")]
+    ext_task_retention: Option<(turul_mcp_ext_tasks::RetentionPolicy, std::time::Duration)>,
     #[cfg(feature = "ext-tasks")]
     ext_task_tools: Arc<HashMap<String, crate::ext_tasks::ExtTaskElection>>,
     /// Custom HTTP route registry
@@ -210,6 +214,10 @@ impl McpServer {
         #[cfg(feature = "ext-tasks")] ext_tasks_runtime: Option<
             Arc<crate::ext_tasks::ExtTasksRuntime>,
         >,
+        #[cfg(feature = "ext-tasks")] ext_task_retention: Option<(
+            turul_mcp_ext_tasks::RetentionPolicy,
+            std::time::Duration,
+        )>,
         #[cfg(feature = "ext-tasks")] ext_task_tools: Arc<
             HashMap<String, crate::ext_tasks::ExtTaskElection>,
         >,
@@ -307,6 +315,8 @@ impl McpServer {
             task_runtime,
             #[cfg(feature = "ext-tasks")]
             ext_tasks_runtime,
+            #[cfg(feature = "ext-tasks")]
+            ext_task_retention,
             #[cfg(feature = "ext-tasks")]
             ext_task_tools,
             instructions,
@@ -433,6 +443,7 @@ impl McpServer {
     }
 
     /// Runs the server with the default transport (HTTP if available).
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn run(&self) -> Result<()> {
         #[cfg(feature = "http")]
         {
@@ -632,7 +643,18 @@ impl McpServer {
 
     /// Starts what runs beside the requests and returns the HTTP server, not yet serving.
     #[cfg(feature = "http")]
-    pub(crate) async fn prepare(&self) -> turul_http_mcp_server::HttpMcpServer {
+    pub(crate) async fn prepare(
+        &self,
+        #[cfg(feature = "protocol-2026-07-28")] scope: &turul_rt_core::TaskScope,
+    ) -> turul_http_mcp_server::HttpMcpServer {
+        #[cfg(feature = "ext-tasks")]
+        if let Some(runtime) = &self.ext_tasks_runtime {
+            runtime.run_on(scope.handle());
+            if let Some((policy, interval)) = self.ext_task_retention.clone() {
+                scope.spawn(Arc::clone(runtime).sweep(policy, interval));
+            }
+        }
+
         // Start session cleanup task
         #[cfg(feature = "protocol-2025-11-25")]
         let _cleanup_task = self.session_manager.clone().start_cleanup_task();
@@ -682,7 +704,11 @@ impl McpServer {
 
             // Start background polling for cross-instance changes
             let poll_interval = registry.check_ttl();
-            let _poll_handle = registry.start_polling(poll_interval);
+            let poll = Arc::clone(registry).poll(poll_interval);
+            #[cfg(feature = "protocol-2025-11-25")]
+            tokio::spawn(poll);
+            #[cfg(feature = "protocol-2026-07-28")]
+            scope.spawn(poll);
             debug!(
                 "Dynamic: started background polling (interval: {:?})",
                 poll_interval
@@ -699,9 +725,6 @@ impl McpServer {
 
             // Install awaited event dispatcher for guaranteed persistence
             self.install_event_dispatcher(&http_server).await;
-
-            // Set up event forwarding bridge (observer-only for Custom events)
-            self.setup_sse_event_bridge().await;
         }
 
         http_server
@@ -709,6 +732,7 @@ impl McpServer {
 
     /// Runs the server with HTTP transport (requires the `http` feature).
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn run_http(&self) -> Result<()> {
         info!(
             "Starting MCP server: {} v{}",
@@ -752,47 +776,9 @@ impl McpServer {
         debug!("Event dispatcher installed (guaranteed persistence for Custom events)");
     }
 
-    /// Sets up the event forwarding bridge between `SessionManager` and `StreamManager`.
-    /// With the event dispatcher installed, Custom events are observer-only here —
-    /// the dispatcher handles persistence on the request path.
-    async fn setup_sse_event_bridge(&self) {
-        debug!("🌉 Setting up SSE event bridge (observer-only for Custom events)");
-
-        let mut global_events = self.session_manager.subscribe_all_session_events();
-
-        tokio::spawn(async move {
-            debug!("🌐 SSE Event Bridge: Started listening for session events");
-
-            while let Ok((session_id, event)) = global_events.recv().await {
-                debug!(
-                    "📡 SSE Bridge: Received event from session {}: {:?}",
-                    session_id, event
-                );
-
-                // Observer-only — the awaited dispatcher in broadcast_event()
-                // handles persistence for Custom events on the request path.
-                // This bridge logs events for debugging but does not persist or forward.
-                match event {
-                    crate::session::SessionEvent::Custom { ref event_type, .. } => {
-                        debug!(
-                            "📡 SSE Bridge: observed custom event '{}' for session {} (dispatcher handles persistence)",
-                            event_type, session_id
-                        );
-                    }
-                    other_event => {
-                        debug!("⏭ SSE Bridge: Skipping non-custom event: {:?}", other_event);
-                    }
-                }
-            }
-
-            debug!("🚫 SSE Event Bridge: Global event receiver closed");
-        });
-
-        info!("✅ SSE event bridge established successfully");
-    }
-
     /// Runs the server and returns the HTTP server handle for SSE access (requires the `http` feature).
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn run_with_sse_access(
         &self,
     ) -> Result<(

@@ -4,8 +4,6 @@
 //! well-known path, enabling clients to discover the authorization server.
 
 use async_trait::async_trait;
-use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode};
 
 use turul_http_mcp_server::routes::{RouteBody, RouteHandler, route_body};

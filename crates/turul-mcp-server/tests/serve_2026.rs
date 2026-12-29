@@ -1,6 +1,7 @@
 //! The server on `turul-http`, over real connections: `McpServer::serve` and `shutdown`.
 #![cfg(feature = "protocol-2026-07-28")]
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -43,23 +44,49 @@ impl Slow {
     }
 }
 
-async fn serve() -> (RunningMcpServer, String) {
+async fn server(builder: McpServerBuilder) -> (RunningMcpServer, String) {
     let listener = TcpListener::bind(([127, 0, 0, 1], 0).into()).await.unwrap();
-    let server = McpServer::builder()
-        .name("serve-test")
-        .version("0.5.0")
-        .tool(Echo::default())
-        .tool(Slow::default())
-        .build()
-        .unwrap()
-        .serve(listener)
-        .await
-        .unwrap();
+    let server = builder.build().unwrap().serve(listener).await.unwrap();
     let url = format!("http://{}/mcp", server.local_addr().unwrap());
     (server, url)
 }
 
-async fn call(url: &str, accept: &str, tool: &str, arguments: Value) -> (u16, String) {
+async fn serve() -> (RunningMcpServer, String) {
+    server(
+        McpServer::builder()
+            .name("serve-test")
+            .version("0.5.0")
+            .tool(Echo::default())
+            .tool(Slow::default()),
+    )
+    .await
+}
+
+/// Runs a client on a Tokio runtime of its own, whatever the server runs on.
+fn client<T: Send + 'static>(
+    request: impl Future<Output = T> + Send + 'static,
+) -> impl Future<Output = T> {
+    static TOKIO: LazyLock<tokio::runtime::Runtime> =
+        LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
+    let (reply, answered) = tokio::sync::oneshot::channel();
+    TOKIO.spawn(async move { reply.send(request.await).ok() });
+    async { answered.await.expect("the client task panicked") }
+}
+
+async fn get(url: String) -> reqwest::Result<reqwest::Response> {
+    client(async move { reqwest::get(url).await }).await
+}
+
+fn call(
+    url: &str,
+    accept: &'static str,
+    tool: &'static str,
+    arguments: Value,
+) -> impl Future<Output = (u16, String)> + use<> {
+    client(post(url.to_owned(), accept, tool, arguments))
+}
+
+async fn post(url: String, accept: &str, tool: &str, arguments: Value) -> (u16, String) {
     let reply = reqwest::Client::new()
         .post(url)
         .header("Accept", accept)
@@ -83,7 +110,6 @@ async fn call(url: &str, accept: &str, tool: &str, arguments: Value) -> (u16, St
 
 const STREAM: &str = "application/json, text/event-stream";
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_tool_answers_as_json_and_as_a_stream() {
     let (server, url) = serve().await;
     let (status, body) = call(&url, "application/json", "echo", json!({ "text": "hi" })).await;
@@ -106,26 +132,64 @@ async fn a_tool_answers_as_json_and_as_a_stream() {
     server.shutdown().await;
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn shutdown_lets_a_request_finish_and_then_refuses_connections() {
     let (server, url) = serve().await;
-    let target = url.clone();
-    let running = tokio::spawn(async move { call(&target, STREAM, "slow", json!({})).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let running = call(&url, STREAM, "slow", json!({}));
+    let runtime = turul_rt::RuntimeHandle::current();
+    runtime
+        .sleep_until(runtime.now() + Duration::from_millis(100))
+        .await;
     server.shutdown().await;
-    let (status, body) = running.await.unwrap();
+    let (status, body) = running.await;
     assert_eq!(status, 200);
     assert!(body.contains("done"), "{body}");
-    assert!(reqwest::get(&url).await.is_err(), "still accepting");
+    assert!(get(url).await.is_err(), "still accepting");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_refusal_carries_cors_headers_and_an_unknown_path_is_404() {
     let (server, url) = serve().await;
-    let get = reqwest::get(&url).await.unwrap();
-    assert_eq!(get.status(), 405);
-    assert!(get.headers().contains_key("access-control-allow-origin"));
-    let other = reqwest::get(url.replace("/mcp", "/other")).await.unwrap();
+    let refused = get(url.clone()).await.unwrap();
+    assert_eq!(refused.status(), 405);
+    assert!(
+        refused
+            .headers()
+            .contains_key("access-control-allow-origin")
+    );
+    let other = get(url.replace("/mcp", "/other")).await.unwrap();
     assert_eq!(other.status(), 404);
     server.shutdown().await;
+}
+
+mod on_tokio {
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_tool_answers_as_json_and_as_a_stream() {
+        super::a_tool_answers_as_json_and_as_a_stream().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn shutdown_lets_a_request_finish_and_then_refuses_connections() {
+        super::shutdown_lets_a_request_finish_and_then_refuses_connections().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_refusal_carries_cors_headers_and_an_unknown_path_is_404() {
+        super::a_refusal_carries_cors_headers_and_an_unknown_path_is_404().await;
+    }
+}
+
+mod on_native {
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_tool_answers_as_json_and_as_a_stream() {
+        super::a_tool_answers_as_json_and_as_a_stream().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn shutdown_lets_a_request_finish_and_then_refuses_connections() {
+        super::shutdown_lets_a_request_finish_and_then_refuses_connections().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_refusal_carries_cors_headers_and_an_unknown_path_is_404() {
+        super::a_refusal_carries_cors_headers_and_an_unknown_path_is_404().await;
+    }
 }

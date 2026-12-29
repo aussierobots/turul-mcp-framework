@@ -7,7 +7,7 @@ use turul_http::Acceptor;
 use turul_http::hyper::{Config, Server};
 use turul_http_mcp_server::McpHandler;
 use turul_mcp_protocol::McpError;
-use turul_rt_core::RuntimeHandle;
+use turul_rt_core::{RuntimeHandle, TaskScope};
 
 use crate::{McpServer, Result};
 
@@ -16,6 +16,8 @@ use crate::{McpServer, Result};
 pub struct RunningMcpServer {
     handler: McpHandler,
     http: Option<Server>,
+    /// Owns everything the server runs beside its requests.
+    scope: TaskScope,
     grace: Duration,
 }
 
@@ -44,15 +46,17 @@ impl McpServer {
     ///
     /// Returns an error outside a `turul-rt` runtime.
     pub async fn start(self) -> Result<RunningMcpServer> {
-        if RuntimeHandle::try_current().is_none() {
-            return Err(McpError::configuration(
+        let runtime = RuntimeHandle::try_current().ok_or_else(|| {
+            McpError::configuration(
                 "the server starts inside a turul-rt runtime, such as #[turul_rt::main] makes",
-            ));
-        }
-        let http = self.prepare().await;
+            )
+        })?;
+        let scope = runtime.scope();
+        let http = self.prepare(&scope).await;
         Ok(RunningMcpServer {
             handler: http.handler(),
             http: None,
+            scope,
             grace: DEFAULT_GRACE,
         })
     }
@@ -97,5 +101,6 @@ impl RunningMcpServer {
         if let Some(http) = self.http.take() {
             http.shutdown(self.grace).await;
         }
+        self.scope.cancel();
     }
 }

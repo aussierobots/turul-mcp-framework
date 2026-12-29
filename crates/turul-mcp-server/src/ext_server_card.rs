@@ -3,7 +3,6 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty, Full};
 use hyper::{Method, Request, Response, StatusCode};
 use turul_http_mcp_server::{RouteBody, RouteHandler, route_body};
 use turul_mcp_ext_server_card::v1::{MEDIA_TYPE, ServerCard, ServerCardDocument};
