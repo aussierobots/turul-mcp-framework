@@ -39,13 +39,13 @@ see [The MCP 2026-07-28 specification](#the-mcp-2026-07-28-specification).
 
 ### Setup
 
-Create a project and add the two dependencies it needs:
+Create a project and add the two dependencies it needs, the server and the runtime it runs on:
 
 ```bash
 cargo new turul-hello
 cd turul-hello
 cargo add turul-mcp-server
-cargo add tokio --features full
+cargo add turul-rt --features tokio
 ```
 
 `use turul_mcp_server::prelude::*;` brings in `McpServer`, `McpResult`, `SessionContext` and

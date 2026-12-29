@@ -29,6 +29,7 @@ pub enum McpClientError {
     #[error("Configuration error: {0}")]
     Config(String),
 
+    /// JSON parsing errors
     #[error("JSON error: {0}")]
     Json(#[from] serde_json::Error),
 
