@@ -259,7 +259,7 @@ Headline changes the framework must absorb:
 - **DO NOT merge to `main`, force-push it, tag a release, or open a release PR** without explicit maintainer authorization in the current session. This applies to merge commits, fast-forward merges, rebase-onto-main and squash-merges alike.
 - "All SEPs implemented," "all tests pass," and "conformance suite green" are necessary but **not sufficient** — release disposition is the maintainer's call.
 - **`cargo publish` is irreversible.** crates.io has no unpublish, only yank; a failure partway through a multi-crate sequence leaves the earlier crates permanently at that version. Follow CLAUDE.md §Pre-Release Checklist, and halt rather than improvise if a publish fails mid-sequence.
-- Feature branches merge back into `main` through a PR, on the maintainer's call.
+- Branches follow [docs/rules/branching.md](docs/rules/branching.md): `main` and the one active branch. Merging to `main` is the maintainer's call.
 
 **Schema pin governance — MANDATORY:**
 - **2026-07-28 has finalized.** The released schema lives at the immutable upstream path `schema/2026-07-28/schema.ts` (tag `2026-07-28`); upstream `schema/draft/` is now the *next* spec cycle's floating pointer and is no longer what this crate tracks. Any pin, fetch, or drift check still resolving against `schema/draft/` or against `main` will silently walk onto next-cycle content while claiming to implement 2026-07-28. **Verify the pin still names the released artifact at the START of every 2026-07-28 slice** — before writing code, and before trusting a green suite.
