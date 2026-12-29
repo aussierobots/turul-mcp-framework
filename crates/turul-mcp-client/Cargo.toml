@@ -48,6 +48,8 @@ async-trait = { workspace = true }
 
 # HTTP client
 reqwest = { workspace = true, features = ["json", "stream", "http2"] }
+bytes = { workspace = true }
+http = { workspace = true }
 
 # JSON handling
 serde = { workspace = true }
@@ -65,7 +67,8 @@ tracing = { workspace = true }
 # Native: every line as before, moved into a target table.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["full"] }
-hyper = { workspace = true }
+# The runtime whose tasks and timers the client uses when one is current.
+turul-rt-core = { workspace = true }
 tokio-util = { workspace = true, features = ["codec"], optional = true }
 # Client assertion signing (oauth-client-credentials).
 jsonwebtoken = { workspace = true, optional = true }

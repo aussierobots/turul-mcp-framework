@@ -6,6 +6,7 @@ use url::Url;
 
 use crate::error::{McpClientResult, TransportError};
 
+mod exchange;
 pub mod http;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod sse;

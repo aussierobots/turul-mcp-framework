@@ -1,6 +1,6 @@
 //! Main MCP client implementation
 
-use crate::rt::timeout;
+use crate::rt::Rt;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -53,7 +53,9 @@ pub struct McpClient {
     /// Request ID counter
     request_counter: Arc<std::sync::atomic::AtomicU64>,
     /// Handle for the response consumer task (sends JSON-RPC responses back to server)
-    response_consumer_handle: Arc<parking_lot::Mutex<Option<crate::rt::JoinHandle<()>>>>,
+    response_consumer_handle: Arc<parking_lot::Mutex<Option<crate::rt::Task>>>,
+    /// Where the client's tasks and timers run
+    rt: Rt,
     /// Cached tool list (invalidated by `notifications/tools/list_changed`)
     cached_tools: Arc<RwLock<Option<Vec<Tool>>>>,
     /// SEP-2243 `Mcp-Param-*` bindings per tool, from the raw 2026 `tools/list`
@@ -153,7 +155,7 @@ impl Drop for McpClient {
 
         // Spawn a background task to handle cleanup
         // We can't await in Drop, so we spawn a task that will complete cleanup
-        crate::rt::spawn(async move {
+        self.rt.spawn(async move {
             // Only send DELETE if we have a session ID
             if let Some(session_id_str) = session_id.session_id_optional().await {
                 info!(
@@ -203,6 +205,7 @@ impl McpClient {
             transport: Arc::new(transport),
             session,
             config,
+            rt: Rt::current(),
             stream_handler: Arc::new(tokio::sync::Mutex::new(StreamHandler::new())),
             request_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             response_consumer_handle: Arc::new(parking_lot::Mutex::new(None)),
@@ -321,7 +324,7 @@ impl McpClient {
 
                 // Spawn consumer task that drains the channel and sends responses
                 let transport_clone = Arc::clone(&self.transport);
-                let consumer_handle = crate::rt::spawn(async move {
+                let consumer_handle = self.rt.spawn(async move {
                     while let Some(response) = response_rx.recv().await {
                         if let Err(e) = transport_clone.send_notification(response).await {
                             warn!("Failed to send response back to server: {}", e);
@@ -448,11 +451,13 @@ impl McpClient {
         // FallbackTo2025 arm restores the legacy header before `initialize`.
         self.transport.set_protocol_version(p2026::MCP_VERSION);
 
-        match timeout(
-            self.config.timeouts.initialization,
-            self.send_request_with_headers_internal(envelope),
-        )
-        .await
+        match self
+            .rt
+            .timeout(
+                self.config.timeouts.initialization,
+                self.send_request_with_headers_internal(envelope),
+            )
+            .await
         {
             Err(_) => Err(McpClientError::Timeout),
             Ok(Ok(resp)) => {
@@ -596,12 +601,14 @@ impl McpClient {
         let json_rpc_request = self.build_request("initialize", request_json);
 
         // Send initialize request with timeout (need headers for session ID)
-        let response = timeout(
-            self.config.timeouts.initialization,
-            self.send_request_with_headers_internal(json_rpc_request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)?;
+        let response = self
+            .rt
+            .timeout(
+                self.config.timeouts.initialization,
+                self.send_request_with_headers_internal(json_rpc_request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)?;
 
         let transport_response = response?;
 
@@ -730,7 +737,7 @@ impl McpClient {
                     delay_ms = delay.as_millis(),
                     "Retrying request"
                 );
-                crate::rt::sleep(delay).await;
+                self.rt.sleep(delay).await;
             }
 
             match self.send_request_raw(request.clone()).await {
@@ -837,7 +844,7 @@ impl McpClient {
                     delay_ms = delay.as_millis(),
                     "Retrying request with headers"
                 );
-                crate::rt::sleep(delay).await;
+                self.rt.sleep(delay).await;
             }
 
             match self.send_request_with_headers_raw(request.clone()).await {
@@ -867,12 +874,13 @@ impl McpClient {
         &self,
         request: Value,
     ) -> McpClientResult<crate::transport::TransportResponse> {
-        timeout(
-            self.config.timeouts.request,
-            self.transport.send_request_with_headers(request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)?
+        self.rt
+            .timeout(
+                self.config.timeouts.request,
+                self.transport.send_request_with_headers(request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)?
     }
 
     /// Send raw request without retries
@@ -881,12 +889,14 @@ impl McpClient {
             return Err(SessionError::NotInitialized.into());
         }
 
-        let response = timeout(
-            self.config.timeouts.request,
-            self.transport.send_request(request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)??;
+        let response = self
+            .rt
+            .timeout(
+                self.config.timeouts.request,
+                self.transport.send_request(request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)??;
 
         // Check for JSON-RPC error
         if let Some(error) = response.get("error") {
@@ -1147,13 +1157,15 @@ impl McpClient {
         }
         let mut renegotiated = false;
         let response = loop {
-            let sent = crate::rt::timeout(
-                self.config.timeouts.request,
-                self.transport
-                    .send_request_with_extra_headers(request.clone(), extra_headers),
-            )
-            .await
-            .map_err(|_| McpClientError::Timeout)?;
+            let sent = self
+                .rt
+                .timeout(
+                    self.config.timeouts.request,
+                    self.transport
+                        .send_request_with_extra_headers(request.clone(), extra_headers),
+                )
+                .await
+                .map_err(|_| McpClientError::Timeout)?;
             let outcome = sent.and_then(|response| match response.get("error") {
                 Some(error) => {
                     let code = error.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) as i32;
@@ -1303,7 +1315,9 @@ impl McpClient {
             let mut receiver = self.transport.send_request_streaming(request).await?;
 
             // The server MUST send the acknowledgement first.
-            let ack = crate::rt::timeout(self.config.timeouts.request, receiver.recv())
+            let ack = self
+                .rt
+                .timeout(self.config.timeouts.request, receiver.recv())
                 .await
                 .map_err(|_| McpClientError::Timeout)?
                 .ok_or_else(|| {
@@ -1404,10 +1418,12 @@ impl McpClient {
             let request = self.build_request("tools/call", params);
             let mut receiver = self.transport.send_request_streaming(request).await?;
 
-            let deadline = crate::rt::TimerInstant::now() + self.config.timeouts.request;
+            let deadline = self.rt.now() + self.config.timeouts.request;
             loop {
-                let remaining = deadline.saturating_duration_since(crate::rt::TimerInstant::now());
-                let frame = crate::rt::timeout(remaining, receiver.recv())
+                let remaining = deadline.saturating_duration_since(self.rt.now());
+                let frame = self
+                    .rt
+                    .timeout(remaining, receiver.recv())
                     .await
                     .map_err(|_| McpClientError::Timeout)?
                     .ok_or_else(|| {
@@ -1691,7 +1707,9 @@ impl McpClient {
                 .poll_interval_ms
                 .unwrap_or(500.0)
                 .clamp(50.0, 30_000.0);
-            crate::rt::sleep(std::time::Duration::from_millis(interval_ms as u64)).await;
+            self.rt
+                .sleep(std::time::Duration::from_millis(interval_ms as u64))
+                .await;
         }
     }
 
@@ -2400,12 +2418,14 @@ impl McpClient {
         let request = self.build_request("tasks/result", json!({ "taskId": task_id }));
 
         // Use long_operation timeout since tasks/result blocks until terminal
-        let response = timeout(
-            self.config.timeouts.long_operation,
-            self.send_request_internal(request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)??;
+        let response = self
+            .rt
+            .timeout(
+                self.config.timeouts.long_operation,
+                self.send_request_internal(request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)??;
 
         let result = response.get("result").cloned().unwrap_or(Value::Null);
         debug!(task_id = task_id, "Task result retrieved");

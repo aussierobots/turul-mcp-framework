@@ -6,6 +6,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::error::{McpClientError, McpClientResult};
+use crate::rt::Rt;
 use crate::transport::ServerEvent;
 
 /// Dispatches server events received from a transport to registered callbacks.
@@ -17,6 +18,8 @@ pub struct StreamHandler {
     callbacks: Arc<parking_lot::Mutex<StreamCallbacks>>,
     /// Channel for sending JSON-RPC responses back to the server
     response_sender: Option<mpsc::UnboundedSender<Value>>,
+    /// Where the task that reads the events runs
+    rt: Rt,
 }
 
 /// Type alias for request handler callback
@@ -62,6 +65,7 @@ impl StreamHandler {
             event_receiver: None,
             callbacks: Arc::new(parking_lot::Mutex::new(StreamCallbacks::default())),
             response_sender: None,
+            rt: Rt::current(),
         }
     }
 
@@ -129,7 +133,7 @@ impl StreamHandler {
         let callbacks = Arc::clone(&self.callbacks);
         let response_sender = self.response_sender.clone();
 
-        crate::rt::spawn(async move {
+        self.rt.spawn(async move {
             info!("Stream handler started");
 
             while let Some(event) = receiver.recv().await {
