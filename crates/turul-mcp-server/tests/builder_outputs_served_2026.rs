@@ -4,6 +4,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use serde_json::{Value, json};
@@ -86,7 +88,7 @@ async fn post(url: &str, method: &str, name: Option<&str>, mut params: Value) ->
         .expect("json body")
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resource_builder_static_content_is_listed_and_read() {
     let url = start_server().await;
     let list = post(&url, "resources/list", None, json!({})).await;
@@ -107,7 +109,7 @@ async fn resource_builder_static_content_is_listed_and_read() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resource_builder_read_fn_content_item_meta_reaches_the_wire() {
     let url = start_server().await;
     let uri = "test://builder/dynamic";
@@ -121,7 +123,7 @@ async fn resource_builder_read_fn_content_item_meta_reaches_the_wire() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn prompt_builder_output_is_listed_and_rendered_with_arguments() {
     let url = start_server().await;
     let list = post(&url, "prompts/list", None, json!({})).await;

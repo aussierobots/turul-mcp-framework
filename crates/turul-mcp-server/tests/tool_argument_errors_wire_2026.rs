@@ -5,6 +5,8 @@
 //! `CallToolRequest` schema are `-32602`.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use serde_json::{Value, json};
@@ -107,7 +109,7 @@ fn assert_tool_error_naming(body: &Value, keys: &[&str]) {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tools_list_advertises_a_closed_input_schema() {
     let wire = start().await;
     let body = wire.rpc("tools/list", None, json!({})).await;
@@ -126,7 +128,7 @@ async fn tools_list_advertises_a_closed_input_schema() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn undeclared_argument_is_a_tool_error_result_on_the_wire() {
     let wire = start().await;
     for tool in ["wire_derive", "wire_attr"] {
@@ -135,7 +137,7 @@ async fn undeclared_argument_is_a_tool_error_result_on_the_wire() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn wrong_typed_optional_argument_is_a_tool_error_result_on_the_wire() {
     let wire = start().await;
     for tool in ["wire_derive", "wire_attr"] {
@@ -144,7 +146,7 @@ async fn wrong_typed_optional_argument_is_a_tool_error_result_on_the_wire() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn missing_required_argument_is_a_tool_error_result_on_the_wire() {
     let wire = start().await;
     for tool in ["wire_derive", "wire_attr"] {
@@ -152,7 +154,7 @@ async fn missing_required_argument_is_a_tool_error_result_on_the_wire() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn declared_only_call_succeeds_on_the_wire() {
     let wire = start().await;
     for tool in ["wire_derive", "wire_attr"] {
@@ -162,14 +164,14 @@ async fn declared_only_call_succeeds_on_the_wire() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn unknown_tool_is_still_a_protocol_error() {
     let wire = start().await;
     let body = wire.call("no_such_tool", json!({})).await;
     assert_eq!(body["error"]["code"], json!(-32602), "{body}");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn non_object_arguments_are_a_protocol_error() {
     let wire = start().await;
     let body = wire.call("wire_derive", json!("not-an-object")).await;

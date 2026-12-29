@@ -9,6 +9,8 @@
 //! id for both numeric and string ids.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -102,7 +104,7 @@ async fn post_call(url: &str, id: serde_json::Value) -> (reqwest::StatusCode, se
     (status, body)
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mixed_user_message_rejected_200_neg32602_id_echoed_numeric() {
     let url = start_server().await;
     let (status, body) = post_call(&url, serde_json::json!(4242)).await;
@@ -127,7 +129,7 @@ async fn mixed_user_message_rejected_200_neg32602_id_echoed_numeric() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn string_id_is_echoed() {
     let url = start_server().await;
     let (status, body) = post_call(&url, serde_json::json!("req-abc")).await;

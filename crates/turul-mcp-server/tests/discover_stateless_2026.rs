@@ -12,6 +12,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -72,7 +74,7 @@ fn meta() -> serde_json::Value {
     })
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn server_discover_answers_without_a_session() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -128,7 +130,7 @@ async fn server_discover_answers_without_a_session() {
 /// `clientInfo` is optional. A client configured not to report itself sends a
 /// well-formed request, and the server MUST serve it rather than answering
 /// -32602.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn request_without_client_info_is_served() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -165,7 +167,7 @@ async fn request_without_client_info_is_served() {
 
 /// Optional means "may be absent", not "may be any shape". A present value that
 /// is not an `Implementation` is still invalid params.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn malformed_client_info_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -202,7 +204,7 @@ async fn malformed_client_info_is_rejected() {
 
 /// The server stamps its identity into every successful result, not just
 /// `server/discover`.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tools_call_result_carries_server_info_meta() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -228,7 +230,7 @@ async fn tools_call_result_carries_server_info_meta() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tools_call_dispatches_without_session_handshake() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -294,7 +296,7 @@ async fn list_request(url: &str, rpc_method: &str) -> serde_json::Value {
     resp.json().await.expect("json body")
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resources_list_dispatches_statelessly_with_cacheable_result() {
     let url = start_server().await;
     let body = list_request(&url, "resources/list").await;
@@ -319,7 +321,7 @@ async fn resources_list_dispatches_statelessly_with_cacheable_result() {
 /// -32601 tells a client the method does not exist, which is a different claim
 /// from "there are none" — and it is the one a capability-driven client acts on
 /// by giving up on templates entirely.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resources_templates_list_answers_empty_rather_than_method_not_found() {
     let url = start_server().await;
     let body = list_request(&url, "resources/templates/list").await;
@@ -339,7 +341,7 @@ async fn resources_templates_list_answers_empty_rather_than_method_not_found() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn prompts_list_dispatches_statelessly_with_cacheable_result() {
     let url = start_server().await;
     let body = list_request(&url, "prompts/list").await;
@@ -377,7 +379,7 @@ async fn assert_rejected_invalid_params(url: &str, body: serde_json::Value) {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn missing_meta_is_rejected_with_invalid_params() {
     let url = start_server().await;
     // 2026 requires params._meta on every request — a tools/call without it is invalid.
@@ -391,7 +393,7 @@ async fn missing_meta_is_rejected_with_invalid_params() {
     .await;
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn incomplete_meta_missing_client_capabilities_is_rejected() {
     let url = start_server().await;
     assert_rejected_invalid_params(
@@ -411,7 +413,7 @@ async fn incomplete_meta_missing_client_capabilities_is_rejected() {
     .await;
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn unsupported_protocol_version_header_is_rejected_with_32022() {
     let url = start_server().await;
     // A 2026-only build does not implement 2025-11-25: requesting it must get
@@ -437,7 +439,7 @@ async fn unsupported_protocol_version_header_is_rejected_with_32022() {
     assert_eq!(out["error"]["data"]["requested"], "2025-11-25");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn header_body_protocol_version_mismatch_is_rejected_with_32020() {
     let url = start_server().await;
     // Header carries the supported 2026-07-28, but _meta claims 2025-11-25:
@@ -468,7 +470,7 @@ async fn header_body_protocol_version_mismatch_is_rejected_with_32020() {
     assert_eq!(out["error"]["code"], -32020, "must be -32020: {out}");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tools_list_advertises_output_schema() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -501,7 +503,7 @@ async fn tools_list_advertises_output_schema() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn completion_complete_dispatches_statelessly() {
     // completion/complete is part of the 2026 core; with completion enabled
     // the request must dispatch sessionless and return the CompleteResult
@@ -693,7 +695,7 @@ async fn post_completion(url: &str, prompt: &str, arg: &str, value: &str) -> ser
 
 /// Registered McpCompletion providers must answer completion/complete —
 /// not a hardcoded placeholder.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn completion_complete_routes_to_registered_provider() {
     let url = start_completion_server().await;
     let body = post_completion(&url, "greet", "name", "a").await;
@@ -710,7 +712,7 @@ async fn completion_complete_routes_to_registered_provider() {
 
 /// Completion §Response: values carry "Maximum 100 items" — oversized
 /// provider output is truncated with total/hasMore reflecting the cut.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn completion_values_are_capped_at_100() {
     let url = start_completion_server().await;
     let body = post_completion(&url, "flood", "item", "").await;
@@ -726,7 +728,7 @@ async fn completion_values_are_capped_at_100() {
 
 /// Completion §Security: "Implementations MUST validate all completion
 /// inputs" — malformed params are -32602, not 200-with-placeholder.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn malformed_completion_params_are_rejected_with_32602() {
     let url = start_completion_server().await;
     let client = reqwest::Client::new();
@@ -764,7 +766,7 @@ async fn malformed_completion_params_are_rejected_with_32602() {
 /// be advertised in the server's capabilities" — registered tools and
 /// prompts surface as capabilities.tools / capabilities.prompts in
 /// server/discover.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn discover_advertises_registered_feature_capabilities() {
     let url = start_completion_server().await; // has tools + completion
     let client = reqwest::Client::new();
@@ -798,7 +800,7 @@ async fn discover_advertises_registered_feature_capabilities() {
 /// `.with_prompts()`, so this is a genuine "prompts are wired" case. The
 /// framework has no dynamic prompt source on this build, so `listChanged`
 /// must be truthfully `false`, not merely present.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn discover_advertises_the_prompts_capability_with_truthful_list_changed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -831,7 +833,7 @@ async fn discover_advertises_the_prompts_capability_with_truthful_list_changed()
 /// rejected exactly like a recognised-but-unsupported one. The dispatch layer
 /// previously parsed the header with a silent fallback to a superseded spec
 /// version, so an unparseable value was served rather than refused.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn unparseable_protocol_version_header_is_rejected_with_32022() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -874,7 +876,7 @@ async fn unparseable_protocol_version_header_is_rejected_with_32022() {
 /// map or a stray entry, and the extension's own methods must not dispatch.
 /// Without this the "off unless opted in" posture rests on the Cargo feature
 /// graph alone, where a default-feature edit would flip it unnoticed.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_default_build_advertises_no_extensions() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -936,7 +938,7 @@ async fn a_default_build_advertises_no_extensions() {
 ///
 /// Reported by a downstream consumer, not found in-tree; a peer (FastMCP 4)
 /// already exposed `website_url` while this framework silently dropped it.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn server_info_carries_every_declared_identity_field() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -1006,7 +1008,7 @@ async fn discover_result(url: &str) -> serde_json::Value {
 }
 
 /// Every field `Implementation` models must be reachable from the builder.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn every_modelled_server_info_field_is_builder_reachable() {
     let modelled = modelled_keys(
         serde_json::to_value(turul_mcp_protocol::initialize::Implementation {
@@ -1043,7 +1045,7 @@ async fn every_modelled_server_info_field_is_builder_reachable() {
 }
 
 /// Every field `ServerCapabilities` models must be reachable from the builder.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn every_modelled_capability_field_is_builder_reachable() {
     let modelled = modelled_keys(
         serde_json::to_value(turul_mcp_protocol::initialize::ServerCapabilities {

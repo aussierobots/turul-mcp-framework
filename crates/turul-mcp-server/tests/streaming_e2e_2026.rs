@@ -15,6 +15,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::time::Duration;
@@ -188,7 +190,7 @@ async fn read_frames<S>(
 /// Response headers must describe a stream, not a buffered document: an SSE
 /// body has no known length, and a caching intermediary that held it would
 /// stall every notification behind the final result.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn sse_response_headers_declare_an_unbuffered_stream() {
     let url = start_server().await;
     let resp = post_call(&url, Some("tok")).await;
@@ -223,7 +225,7 @@ async fn sse_response_headers_declare_an_unbuffered_stream() {
 /// Every line of every frame must be something an SSE parser recognises.
 /// A stray unprefixed line does not error in a lenient reader — it is silently
 /// dropped, which is exactly how a malformed frame reaches production unnoticed.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn sse_body_matches_the_event_stream_grammar() {
     let url = start_server().await;
     let body = drain_body(post_call(&url, Some("tok")).await).await;
@@ -271,7 +273,7 @@ async fn sse_body_matches_the_event_stream_grammar() {
 /// The result frame terminates the stream. If notifications could follow it,
 /// a client that stops reading at the result — the obvious implementation —
 /// would lose them, and one that keeps reading would hang.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn the_result_frame_is_last_and_closes_the_stream() {
     let url = start_server().await;
     let body = drain_body(post_call(&url, Some("tok")).await).await;
@@ -307,7 +309,7 @@ async fn the_result_frame_is_last_and_closes_the_stream() {
 
 /// Ordering is the property a buffered implementation silently breaks: it can
 /// emit the same frames and still deliver them all after the work finished.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn progress_frames_carry_increasing_values_before_the_result() {
     let url = start_server().await;
     let body = drain_body(post_call(&url, Some("tok")).await).await;
@@ -329,7 +331,7 @@ async fn progress_frames_carry_increasing_values_before_the_result() {
 
 /// The non-streaming counterpart, asserted here so the two framings stay
 /// distinguishable on the wire rather than by inspection of the payload.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn json_replies_are_a_single_object_with_no_event_framing() {
     let url = start_server().await;
     let resp = post_call(&url, None).await;
@@ -366,7 +368,7 @@ async fn json_replies_are_a_single_object_with_no_event_framing() {
 /// The acknowledgement is deliberately not asserted to carry `id:`. It opens
 /// the stream rather than being a delivered event, and the server emits no
 /// cursor on it.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_frames_are_labelled_and_delivered_events_carry_a_cursor() {
     let url = start_server().await;
     let client = reqwest::Client::new();

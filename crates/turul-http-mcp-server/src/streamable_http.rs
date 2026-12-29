@@ -361,15 +361,15 @@ struct ListenRegistration {
 impl Drop for ListenRegistration {
     fn drop(&mut self) {
         // Without a runtime there is nothing left to deliver to.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        if let Some(runtime) = turul_rt_core::RuntimeHandle::try_current() {
             let streams = Arc::clone(&self.streams);
             let session_id = std::mem::take(&mut self.session_id);
             let connection_id = std::mem::take(&mut self.connection_id);
-            runtime.spawn(async move {
+            drop(runtime.spawn(async move {
                 streams
                     .unregister_connection(&session_id, &connection_id)
                     .await;
-            });
+            }));
         }
     }
 }
@@ -3064,7 +3064,7 @@ mod listen_registration_tests {
         });
     }
 
-    #[tokio::test]
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
     async fn dropping_an_unread_response_removes_both_entries() {
         let (handler, streams) = handler();
         let (request, context) = listen_request();

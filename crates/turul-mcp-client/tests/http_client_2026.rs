@@ -397,6 +397,13 @@ async fn dropping_a_stream_closes_it_over_turul_http() {
     dropping_a_stream_closes_it(server, transport, gone).await;
 }
 
+#[turul_rt::test(runtime = turul_rt_native::Runtime)]
+async fn dropping_a_stream_closes_it_on_the_native_backend() {
+    let (server, url, gone) = silent_stream().await;
+    let transport = HttpTransport::with_http_client(&url, turul_client()).unwrap();
+    dropping_a_stream_closes_it(server, transport, gone).await;
+}
+
 /// An `HttpClient` that is never asked anything.
 struct Unused;
 

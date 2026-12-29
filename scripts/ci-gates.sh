@@ -71,6 +71,8 @@ gate_default() {
   run "2026 client example (pairs with minimal-server)" cargo build -p streamable-http-client
   run "benchmark harness clippy" cargo clippy -p turul-mcp-bench --bins -- -D warnings
   run "client-using examples (not in default-members)" cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
+  run "server wire suites on the turul-rt native backend" env TURUL_TEST_BACKEND=native \
+    cargo test -p turul-mcp-server --features ext-tasks,dynamic-tools,ext-skills,ext-server-card --tests
   run "Tasks extension (SEP-2663, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
   run "Skills extension (SEP-2640, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-skills --test ext_skills_2026
   run "Skills extension client (SEP-2640, opt-in feature)" cargo test -p turul-mcp-client --features ext-skills --test ext_skills_client_2026

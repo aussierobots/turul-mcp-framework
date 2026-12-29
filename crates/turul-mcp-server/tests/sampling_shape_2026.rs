@@ -8,6 +8,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -121,7 +123,7 @@ async fn call_tool(url: &str, tool: &str) -> (reqwest::StatusCode, serde_json::V
     (status, body)
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn invalid_sampling_message_shape_is_rejected_with_invalid_params() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "bad_shape_sampler").await;
@@ -132,7 +134,7 @@ async fn invalid_sampling_message_shape_is_rejected_with_invalid_params() {
     assert_eq!(body["error"]["code"], -32602, "{body}");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn valid_sampling_message_shape_reaches_input_required() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "good_shape_sampler").await;

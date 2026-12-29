@@ -4,6 +4,8 @@
 //! Run with: `cargo test -p turul-mcp-server --features ext-tasks --test ext_tasks_2026`
 #![cfg(all(feature = "ext-tasks", feature = "protocol-2026-07-28"))]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -67,7 +69,7 @@ impl HasIcons for SlowDoubleTool {}
 impl McpTool for SlowDoubleTool {
     async fn call(&self, args: Value, _s: Option<SessionContext>) -> McpResult<CallToolResult> {
         let n = args.get("n").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        crate::support::sleep(Duration::from_millis(150)).await;
         Ok(CallToolResult::success(vec![ToolResult::text(format!(
             "{}",
             n * 2.0
@@ -109,7 +111,7 @@ impl HasIcons for ChattyTaskTool {}
 impl McpTool for ChattyTaskTool {
     async fn call(&self, _args: Value, s: Option<SessionContext>) -> McpResult<CallToolResult> {
         // Give the test time to open the listen stream before emitting.
-        tokio::time::sleep(Duration::from_millis(150)).await;
+        crate::support::sleep(Duration::from_millis(150)).await;
         if let Some(s) = s {
             if s.notify_request_progress(0.5, Some(1.0)).await {
                 CHATTY_EMITTED.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -124,7 +126,7 @@ impl McpTool for ChattyTaskTool {
             )
             .await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        crate::support::sleep(Duration::from_millis(100)).await;
         Ok(CallToolResult::success(vec![ToolResult::text("done")]))
     }
 }
@@ -279,7 +281,7 @@ impl McpTool for GatherThenTaskTool {
             // Slow enough that the CreateTaskResult is answered before the
             // work finishes — otherwise the test could pass against a server
             // that ran everything synchronously.
-            tokio::time::sleep(Duration::from_millis(120)).await;
+            crate::support::sleep(Duration::from_millis(120)).await;
             return Ok(CallToolResult::success(vec![ToolResult::text(format!(
                 "greetings {who}"
             ))]));
@@ -653,7 +655,7 @@ async fn poll_until_terminal(url: &str, task_id: &str) -> Value {
 /// The two phases must stay independently typed for the client (SEP line 940):
 /// round 1 carries no `taskId`, round 2 carries no `requestState` or
 /// `inputRequests`, and the MRTR phase's keys do not leak into the task's own.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mrtr_resolves_synchronously_before_the_task_is_minted() {
     let url = start_server().await;
 
@@ -761,7 +763,7 @@ async fn mrtr_resolves_synchronously_before_the_task_is_minted() {
 /// mints on the very first call and resolves its input over `tasks/update`.
 /// Both flows are legitimate per SEP-2663; this pins that adding the new one
 /// did not quietly redirect the existing one.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn without_mrtr_first_a_tool_still_mints_on_the_first_call() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "needs_approval", json!({}), true).await;
@@ -804,7 +806,7 @@ async fn park_needs_approval(url: &str) -> String {
 /// actionable. Pinned by the conformance check
 /// `tasks-result-type-complete-on-non-task-responses`, which sends exactly
 /// this and requires `resultType: "complete"`.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tasks_update_ignores_a_key_the_task_is_not_waiting_on() {
     let url = start_server().await;
     let task_id = park_needs_approval(&url).await;
@@ -844,7 +846,7 @@ async fn tasks_update_ignores_a_key_the_task_is_not_waiting_on() {
 /// The other half of the same decision: a malformed response for a key the
 /// task IS waiting on genuinely blocks the round, so it is an error — and the
 /// error names the key, which the old whole-params rejection could not do.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tasks_update_rejects_a_malformed_response_for_an_outstanding_key() {
     let url = start_server().await;
     let task_id = park_needs_approval(&url).await;
@@ -882,7 +884,7 @@ async fn tasks_update_rejects_a_malformed_response_for_an_outstanding_key() {
 /// so a `tasks/update` landing on the wrong instance was simply lost: the
 /// task would sit in `input_required` forever. That is the regression this
 /// pins.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_task_parked_on_one_server_is_resumed_via_another() {
     let store = Arc::new(InMemoryTaskStore::new());
     let server_a = start_server_with_store(store.clone()).await;
@@ -937,7 +939,7 @@ async fn a_task_parked_on_one_server_is_resumed_via_another() {
 }
 
 /// server/discover advertises the extension when a store is configured.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn discover_advertises_the_tasks_extension() {
     let url = start_server().await;
     let (status, body) = post(
@@ -960,7 +962,7 @@ async fn discover_advertises_the_tasks_extension() {
 /// Declared extension → CreateTaskResult (resultType "task", durable before
 /// response) → poll to completed; the result is what the sync call would
 /// have returned.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn declared_call_returns_task_and_polls_to_completion() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "slow_double", json!({ "n": 21 }), true).await;
@@ -986,7 +988,7 @@ async fn declared_call_returns_task_and_polls_to_completion() {
 
 /// Progressive enhancement: same tool, extension NOT declared → ordinary
 /// synchronous CallToolResult.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn undeclared_call_runs_synchronously() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "slow_double", json!({ "n": 4 }), false).await;
@@ -1000,7 +1002,7 @@ async fn undeclared_call_runs_synchronously() {
 
 /// A task-REQUIRED tool without the declared extension → -32021 with the
 /// upstream overview's exact data shape.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn required_tool_without_extension_is_32021() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "must_be_task", json!({}), false).await;
@@ -1014,7 +1016,7 @@ async fn required_tool_without_extension_is_32021() {
 
 /// input_required ⇄ tasks/update round trip: the worker parks on the tool's
 /// MRTR demand and resumes with the delivered responses.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn input_required_round_trip_via_tasks_update() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "needs_approval", json!({}), true).await;
@@ -1073,7 +1075,7 @@ async fn input_required_round_trip_via_tasks_update() {
 
 /// tasks/cancel mid-working → cancelled (cooperative); cancelling a terminal
 /// task still acks.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn cancel_flips_working_to_cancelled_and_acks_terminal() {
     let url = start_server().await;
     let (_, body) = call_tool(&url, "slow_double", json!({ "n": 1 }), true).await;
@@ -1112,7 +1114,7 @@ async fn cancel_flips_working_to_cancelled_and_acks_terminal() {
 }
 
 /// Unknown taskId → -32602.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn unknown_task_id_is_invalid_params() {
     let url = start_server().await;
     let (status, body) = post(
@@ -1130,7 +1132,7 @@ async fn unknown_task_id_is_invalid_params() {
 }
 
 /// Task IDs are bearer-token-grade: 32 hex chars of UUIDv4, not enumerable.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn task_ids_are_unguessable_uuids() {
     let url = start_server().await;
     let (_, a) = call_tool(&url, "slow_double", json!({ "n": 1 }), true).await;
@@ -1146,7 +1148,7 @@ async fn task_ids_are_unguessable_uuids() {
 /// `notifications/tasks` rides `subscriptions/listen` filtered by `taskIds`:
 /// the matching task's terminal notification arrives; the ack echoes the
 /// honored taskIds.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn task_notifications_ride_listen_filtered_by_task_id() {
     let url = start_server().await;
 
@@ -1230,7 +1232,7 @@ async fn task_notifications_ride_listen_filtered_by_task_id() {
 /// stream for a task. The tool emits both while running as a task, with a
 /// progress token and a log level on the call, and the stream must carry
 /// neither — only the ack and the task's own `notifications/tasks`.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn progress_and_message_never_ride_a_task_listen_stream() {
     let url = start_server().await;
 
@@ -1312,7 +1314,7 @@ async fn progress_and_message_never_ride_a_task_listen_stream() {
 /// tasks.md §Task Status Notifications: a client that requests `taskIds`
 /// without declaring the extension MUST get `-32021` naming the missing
 /// capability, not a stream that silently drops the filter.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_task_ids_without_declaration_is_32021() {
     let url = start_server().await;
     let resp = reqwest::Client::new()
@@ -1347,7 +1349,7 @@ async fn listen_task_ids_without_declaration_is_32021() {
 /// MUST NOT be readable, updatable, or cancellable by `bob` — each attempt
 /// must fail exactly like an unknown task id (masking existence), and none
 /// of bob's attempts may actually mutate alice's task.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn task_bound_to_owner_rejects_other_principal() {
     let url = start_server_with_principals().await;
 
@@ -1442,7 +1444,7 @@ impl TaskStore for SlowCreateStore {
     async fn create(&self, state: TaskState) -> Result<(), TaskStoreError> {
         self.tasks.create(state).await?;
         self.written.notify_one();
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        crate::support::sleep(Duration::from_millis(200)).await;
         Ok(())
     }
     async fn get(
@@ -1498,7 +1500,7 @@ static CREATED_TASK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// A client disconnects while its task is being written. The task still gets its worker; it
 /// is not left `working` for ever.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_request_dropped_while_its_task_is_written_leaves_a_task_that_completes() {
     let store = Arc::new(SlowCreateStore::default());
     let (listener, port) = common::bind().await;

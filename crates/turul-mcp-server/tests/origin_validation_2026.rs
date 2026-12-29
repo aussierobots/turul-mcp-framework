@@ -11,6 +11,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_http_mcp_server::OriginPolicy;
@@ -76,7 +78,7 @@ async fn discover_with_origin(url: &str, origin: Option<&str>) -> reqwest::Respo
     req.json(&discover_body()).send().await.expect("POST")
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn origin_absent_is_allowed() {
     let url = start_server(None).await;
     let resp = discover_with_origin(&url, None).await;
@@ -88,7 +90,7 @@ async fn origin_absent_is_allowed() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn loopback_origin_is_allowed_by_default() {
     let url = start_server(None).await;
     for origin in [
@@ -110,7 +112,7 @@ async fn loopback_origin_is_allowed_by_default() {
 /// suite stayed green through the DNS-rebinding bypass;
 /// see `origin.rs::matching_host_header_does_not_admit_a_foreign_origin`,
 /// which covers the case this one cannot.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn servers_own_loopback_origin_is_allowed_by_default() {
     let url = start_server(None).await;
     let host = url
@@ -122,7 +124,7 @@ async fn servers_own_loopback_origin_is_allowed_by_default() {
     assert_eq!(resp.status(), 200);
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn cross_origin_is_rejected_with_403_by_default() {
     let url = start_server(None).await;
     for origin in [
@@ -139,7 +141,7 @@ async fn cross_origin_is_rejected_with_403_by_default() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn allowlist_admits_named_origin_and_keeps_default_semantics() {
     let url = start_server(Some(OriginPolicy::AllowList(vec![
         "https://app.example".to_string(),
@@ -165,7 +167,7 @@ async fn allowlist_admits_named_origin_and_keeps_default_semantics() {
     assert_eq!(resp.status(), 403);
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn disabled_policy_skips_validation() {
     let url = start_server(Some(OriginPolicy::Disabled)).await;
     let resp = discover_with_origin(&url, Some("http://attacker.example")).await;
@@ -174,7 +176,7 @@ async fn disabled_policy_skips_validation() {
 
 /// OPTIONS preflight is exempt: the actual request is what gets
 /// gated, and the gated POST after a passing preflight still returns 403.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn options_preflight_is_exempt_but_actual_request_is_gated() {
     let url = start_server(None).await;
     let client = reqwest::Client::new();

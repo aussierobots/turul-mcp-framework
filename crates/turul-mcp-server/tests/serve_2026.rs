@@ -1,6 +1,8 @@
 //! The server on `turul-http`, over real connections: `McpServer::serve` and `shutdown`.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 use std::sync::LazyLock;
 use std::time::Duration;
 
@@ -513,68 +515,68 @@ async fn shutdown_answers_a_request_that_outlasts_the_grace(accept: &'static str
 }
 
 mod on_tokio {
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_hosted_server_shuts_down_beside_the_application_s_own() {
         super::a_hosted_server_shuts_down_beside_the_application_s_own().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn shutting_down_a_hosted_server_waits_for_its_requests() {
         super::shutting_down_a_hosted_server_waits_for_its_requests().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_handler_answers_503_after_shutdown() {
         super::a_handler_that_outlives_its_server_answers_503(false).await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_handler_answers_503_after_its_server_is_dropped() {
         super::a_handler_that_outlives_its_server_answers_503(true).await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_request_still_being_read_is_refused_at_shutdown() {
         super::a_request_still_being_read_is_refused_at_shutdown().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_notification_handler_has_the_grace() {
         super::a_notification_handler_has_the_grace().await;
     }
 
     #[cfg(feature = "ext-tasks")]
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_task_runs_after_its_request_and_is_read_back() {
         super::a_task_runs_after_its_request_and_is_read_back().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn shutdown_ends_a_listen_stream_with_its_result() {
         super::shutdown_ends_a_listen_stream_with_its_result().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn shutdown_answers_an_outlasting_json_request() {
         super::shutdown_answers_a_request_that_outlasts_the_grace("application/json").await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn shutdown_answers_an_outlasting_stream_request() {
         super::shutdown_answers_a_request_that_outlasts_the_grace(super::STREAM).await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_tool_answers_as_json_and_as_a_stream() {
         super::a_tool_answers_as_json_and_as_a_stream().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn shutdown_lets_a_request_finish_and_then_refuses_connections() {
         super::shutdown_lets_a_request_finish_and_then_refuses_connections().await;
     }
 
-    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
     async fn a_refusal_carries_cors_headers_and_an_unknown_path_is_404() {
         super::a_refusal_carries_cors_headers_and_an_unknown_path_is_404().await;
     }

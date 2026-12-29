@@ -11,6 +11,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -63,7 +65,7 @@ fn meta() -> serde_json::Value {
     })
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn get_returns_405_method_not_allowed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -101,7 +103,7 @@ async fn get_returns_405_method_not_allowed() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn get_with_last_event_id_returns_405() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -122,7 +124,7 @@ async fn get_with_last_event_id_returns_405() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn delete_returns_405_method_not_allowed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -151,7 +153,7 @@ async fn delete_returns_405_method_not_allowed() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn inbound_mcp_session_id_is_ignored_and_never_echoed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -193,7 +195,7 @@ async fn inbound_mcp_session_id_is_ignored_and_never_echoed() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn responses_never_mint_session_ids() {
     let url = start_server().await;
     let client = reqwest::Client::new();

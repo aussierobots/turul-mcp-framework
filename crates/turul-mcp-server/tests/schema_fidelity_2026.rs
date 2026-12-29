@@ -9,6 +9,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use serde::{Deserialize, Serialize};
@@ -118,7 +120,7 @@ async fn post(
     resp.json().await.expect("json body")
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tools_list_carries_the_full_2020_12_schema() {
     let url = start_server().await;
     let body = post(
@@ -180,7 +182,7 @@ async fn tools_list_carries_the_full_2020_12_schema() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn structured_content_matches_the_advertised_output_schema() {
     let url = start_server().await;
     let body = post(

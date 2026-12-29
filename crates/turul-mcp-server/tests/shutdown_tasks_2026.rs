@@ -2,6 +2,8 @@
 //! `failed`, and no task is created once it has begun.
 #![cfg(all(feature = "protocol-2026-07-28", feature = "ext-tasks"))]
 
+mod support;
+
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;

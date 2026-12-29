@@ -12,6 +12,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -193,7 +195,7 @@ where
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_acks_first_then_delivers_only_requested_types() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -327,7 +329,7 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_requires_sse_accept() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -352,7 +354,7 @@ async fn listen_requires_sse_accept() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_ack_omits_unsupported_types() {
     // Server WITHOUT prompts: promptsListChanged requested but unsupported →
     // omitted from the acknowledged filter.
@@ -410,7 +412,7 @@ async fn listen_ack_omits_unsupported_types() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resources_subscribe_capability_is_advertised_truthfully() {
     // The 2026 transport serves per-URI resources/updated via
     // subscriptions/listen, so a server WITH resources must advertise
@@ -488,7 +490,7 @@ async fn trigger_emit(client: &reqwest::Client, url: &str) {
 /// stamped with their OWN subscriptionId; and notifications/message rides
 /// neither ("the server MUST NOT deliver it on a subscriptions/listen
 /// stream").
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn concurrent_subscriptions_receive_their_own_subsets() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -556,7 +558,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
 
 /// Dropping one listen stream must not disturb a surviving one — the server
 /// unregisters the dropped connection and keeps delivering to the rest.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn dropping_one_subscription_leaves_others_delivering() {
     let url = start_server().await;
     let client = reqwest::Client::new();

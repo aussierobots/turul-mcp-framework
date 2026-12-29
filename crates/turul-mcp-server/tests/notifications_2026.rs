@@ -10,6 +10,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -75,7 +77,7 @@ async fn post_notification(
 /// `notifications/progress` is no longer a `ClientNotification` member on
 /// 2026-07-28 — the dispatch table has no entry for it, but the POST
 /// still gets 202 per the notification-acknowledgment contract.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn inbound_progress_notification_still_gets_202_with_no_dispatch_entry() {
     let url = start_server().await;
     let resp = post_notification(
@@ -94,7 +96,7 @@ async fn inbound_progress_notification_still_gets_202_with_no_dispatch_entry() {
 
 /// `notifications/message` was never a `ClientNotification` member on any
 /// pin — same contract: 202 with no dispatch entry.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn inbound_message_notification_still_gets_202_with_no_dispatch_entry() {
     let url = start_server().await;
     let resp = post_notification(

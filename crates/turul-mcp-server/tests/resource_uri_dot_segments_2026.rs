@@ -8,6 +8,8 @@
 //! static sibling, so only its own template pattern admits a URI.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::sync::Mutex;
@@ -168,13 +170,13 @@ async fn assert_refused(url: &str) {
 
 /// Sequential, so each server is probed on its own. `.test_mode()` removes
 /// the configurable policy, not this refusal.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn dot_segments_are_refused_before_the_handler() {
     assert_refused(&start(false).await).await;
     assert_refused(&start(true).await).await;
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn percent_encoded_octets_reach_a_simple_variable_decoded() {
     let url = start(false).await;
     for (uri, want) in [
@@ -198,7 +200,7 @@ async fn percent_encoded_octets_reach_a_simple_variable_decoded() {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_reserved_variable_keeps_slashes() {
     let url = start(false).await;
     for (uri, want) in [

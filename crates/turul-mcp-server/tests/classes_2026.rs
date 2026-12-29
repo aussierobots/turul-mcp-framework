@@ -4,6 +4,8 @@
 //! workers are called `turul-rt-native-compute-N`.
 #![cfg(all(feature = "protocol-2026-07-28", feature = "ext-tasks"))]
 
+mod support;
+
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -378,6 +380,7 @@ impl TaskId {
     }
 }
 
+// Tokio task ids show where each part ran, so this one stays on Tokio.
 #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_backend_with_no_classes_moves_nothing() {
     let before = Arc::new(Mutex::new(None));

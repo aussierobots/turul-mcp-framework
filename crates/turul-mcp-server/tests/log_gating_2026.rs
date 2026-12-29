@@ -9,6 +9,8 @@
 #![cfg(feature = "protocol-2026-07-28")]
 #![allow(deprecated)] // exercises the SEP-2577-deprecated logging surface
 
+mod support;
+
 mod common;
 
 use std::time::Duration;
@@ -129,7 +131,7 @@ async fn call_chatty(url: &str, log_level: Option<&str>) -> Vec<serde_json::Valu
     events
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn message_notifications_require_a_declared_log_level() {
     let url = start_server().await;
 
@@ -185,7 +187,7 @@ async fn message_notifications_require_a_declared_log_level() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn declared_level_is_the_severity_threshold() {
     let url = start_server().await;
 
@@ -202,7 +204,7 @@ async fn declared_level_is_the_severity_threshold() {
 /// Logging §logLevel: "If the io.modelcontextprotocol/logLevel value … is not
 /// a recognized log level, the server SHOULD reject that request with …
 /// -32602."
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn unrecognized_log_level_is_rejected_with_32602() {
     let url = start_server().await;
     let client = reqwest::Client::new();

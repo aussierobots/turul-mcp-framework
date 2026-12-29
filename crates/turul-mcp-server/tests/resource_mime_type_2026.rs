@@ -7,6 +7,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_protocol::resources::ResourceContent;
@@ -236,7 +238,7 @@ async fn post(
     resp.json().await.expect("json body")
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn read_reports_the_mime_type_that_list_advertises() {
     let url = start_server().await;
 
@@ -301,7 +303,7 @@ async fn read_reports_the_mime_type_that_list_advertises() {
 /// 2026-08-15. Found by upstream's conformance suite (`resources-read-binary`);
 /// every resource fixture in this repo used `file:///…ext` URIs, so the one
 /// configuration that broke was the one nothing exercised.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_binary_resource_with_no_file_extension_is_readable() {
     let url = start_server_with_security().await;
 

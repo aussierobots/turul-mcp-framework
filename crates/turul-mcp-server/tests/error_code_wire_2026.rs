@@ -12,6 +12,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use async_trait::async_trait;
@@ -123,7 +125,7 @@ async fn post_method(
 /// two must still be distinguishable by `error.code`, and neither may be
 /// `-32002`, which 2026-07-28 forbids implementations of this version from
 /// emitting.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn permission_denial_and_missing_resource_are_distinguishable_and_neither_is_32002() {
     let url = start_server().await;
 

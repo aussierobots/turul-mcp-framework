@@ -147,6 +147,10 @@ jobs:
         run: cargo clippy -p turul-mcp-bench --bins -- -D warnings
       - name: Client-using examples (not in default-members)
         run: cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
+      - name: Server wire suites on the turul-rt native backend
+        env:
+          TURUL_TEST_BACKEND: native
+        run: cargo test -p turul-mcp-server --features ext-tasks,dynamic-tools,ext-skills,ext-server-card --tests
       - name: Tasks extension (SEP-2663, opt-in feature)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
       - name: Skills extension (SEP-2640, opt-in feature)

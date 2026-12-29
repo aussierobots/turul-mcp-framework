@@ -9,6 +9,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -141,7 +143,7 @@ async fn call_execute_sql(
     (status, body)
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn matching_param_header_passes_validation() {
     let url = start_server().await;
     let (status, body) = call_execute_sql(&url, "us-west1", Some("us-west1")).await;
@@ -152,7 +154,7 @@ async fn matching_param_header_passes_validation() {
     assert!(text.contains("ran in us-west1"), "{body}");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn base64_encoded_param_header_decodes_and_matches() {
     let url = start_server().await;
     // " padded " encodes to the spec's example sentinel form.
@@ -163,7 +165,7 @@ async fn base64_encoded_param_header_decodes_and_matches() {
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn omitted_param_header_with_body_value_is_rejected() {
     let url = start_server().await;
     let (status, body) = call_execute_sql(&url, "us-west1", None).await;
@@ -174,7 +176,7 @@ async fn omitted_param_header_with_body_value_is_rejected() {
     assert_eq!(body["error"]["code"], -32020, "{body}");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mismatched_param_header_is_rejected() {
     let url = start_server().await;
     let (status, body) = call_execute_sql(&url, "us-west1", Some("eu-central1")).await;
@@ -235,7 +237,7 @@ impl McpTool for ShardTool {
     }
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn integer_params_compare_numerically() {
     let (listener, port) = common::bind().await;
     let server = McpServer::builder()

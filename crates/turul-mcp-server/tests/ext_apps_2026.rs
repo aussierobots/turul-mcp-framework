@@ -7,6 +7,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -203,7 +205,7 @@ async fn post(url: &str, method: &str, name: Option<&str>, params: Value) -> Val
         .expect("json body")
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn adr028_server_declares_ui_extension_via_extension_capability() {
     let url = start_server().await;
     let body = post(
@@ -222,7 +224,7 @@ async fn adr028_server_declares_ui_extension_via_extension_capability() {
 
 /// Visibility filtering is a host duty (apps-2026-01-26 §Visibility); the
 /// server lists app-only tools because apps call them through `tools/call`.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn apps_visibility_is_a_host_duty_server_lists_app_only_tools_with_ui_meta() {
     let url = start_server().await;
     let body = post(
@@ -249,7 +251,7 @@ async fn apps_visibility_is_a_host_duty_server_lists_app_only_tools_with_ui_meta
     );
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn apps_ui_resource_reads_with_mcp_app_mime_and_content_item_ui_meta() {
     let url = start_server().await;
     let body = post(
@@ -276,7 +278,7 @@ async fn apps_ui_resource_reads_with_mcp_app_mime_and_content_item_ui_meta() {
 
 /// The tool reads the per-request client capability and returns text
 /// `content` whether or not the host renders views.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn apps_graceful_degradation_tool_returns_text_content_with_or_without_ui_capability() {
     let url = start_server().await;
     let call = |caps: Value| {

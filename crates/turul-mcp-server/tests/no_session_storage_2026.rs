@@ -9,6 +9,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 #[path = "../../turul-mcp-session-storage/tests/support/recording_storage.rs"]
 mod recording_storage;
@@ -153,7 +155,8 @@ impl OverlapTool {
             .set_typed_state("who", self.value.clone())
             .await
             .map_err(|e| McpError::tool_execution(&e.to_string()))?;
-        tokio::time::timeout(WAIT, OVERLAP.wait())
+        turul_rt::RuntimeHandle::current()
+            .timeout(WAIT, OVERLAP.wait())
             .await
             .map_err(|_| McpError::tool_execution("the other request never arrived"))?;
         let read: Option<String> = session.get_typed_state("who").await;
@@ -525,14 +528,14 @@ fn resource_change() -> turul_mcp_server::SessionEvent {
 /// one. The window also spans the one-second `SessionManager` interval; the
 /// HTTP server's own loop has a fixed 60 s interval and is covered by its
 /// first tick.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn startup_calls_no_storage() {
     let fixture = start().await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_no_calls(&fixture.storage, "startup and one cleanup interval");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn requests_call_no_storage() {
     let fixture = start().await;
     for method in ["server/discover", "tools/list"] {
@@ -552,7 +555,7 @@ async fn requests_call_no_storage() {
     assert_no_calls(&fixture.storage, "requests");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_notification_calls_no_storage() {
     let fixture = start().await;
     let response = post(
@@ -571,7 +574,7 @@ async fn a_notification_calls_no_storage() {
     assert_no_calls(&fixture.storage, "a notification");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn get_and_delete_call_no_storage() {
     let fixture = start().await;
     let client = reqwest::Client::new();
@@ -591,7 +594,7 @@ async fn get_and_delete_call_no_storage() {
 
 // ---- identity and request state ----
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn each_request_has_its_own_unsent_identity() {
     let fixture = start().await;
     let mut ids = Vec::new();
@@ -615,7 +618,7 @@ async fn each_request_has_its_own_unsent_identity() {
 
 /// What middleware wrote reaches the tool, with injection winning; what a tool
 /// leaves behind is gone for the next request, JSON or SSE.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn request_state_does_not_carry_to_the_next_request() {
     let fixture = start().await;
     for attempt in 1..=2 {
@@ -655,7 +658,7 @@ async fn request_state_does_not_carry_to_the_next_request() {
     assert_no_calls(&fixture.storage, "request state");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn concurrent_requests_have_separate_state() {
     let fixture = start().await;
     let (first, second) = tokio::join!(
@@ -669,7 +672,7 @@ async fn concurrent_requests_have_separate_state() {
 
 /// A client naming the bridge key, in `_meta` or beside `name`, changes
 /// nothing. As a tool argument it is refused like any undeclared argument.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn middleware_state_cannot_be_forged() {
     let fixture = start().await;
     let mut hostile = meta();
@@ -702,7 +705,7 @@ async fn middleware_state_cannot_be_forged() {
 
 // ---- delivery ----
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn progress_and_logs_reach_the_request_stream() {
     let fixture = start().await;
     let mut request_meta = streaming_meta();
@@ -727,7 +730,7 @@ async fn progress_and_logs_reach_the_request_stream() {
     assert_no_calls(&fixture.storage, "progress and logging");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_disconnected_listener_is_removed_without_a_broadcast() {
     let fixture = start().await;
     let (url, storage) = (&fixture.url, &fixture.storage);
@@ -752,7 +755,7 @@ async fn a_disconnected_listener_is_removed_without_a_broadcast() {
 
 // ---- server-wide notifications ----
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcasts_reach_subscribers_only() {
     let fixture = start().await;
     let wanted = json!({"resourcesListChanged": true});
@@ -785,7 +788,7 @@ async fn broadcasts_reach_subscribers_only() {
     assert_no_calls(&fixture.storage, "a broadcast");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcast_event_reaches_subscribers() {
     let fixture = start().await;
     let mut frames = listen(
@@ -811,7 +814,7 @@ async fn broadcast_event_reaches_subscribers() {
 }
 
 /// The GET SSE flag governs a stream 2026-07-28 does not have, not change notifications.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcast_event_reaches_subscribers_with_get_sse_off() {
     let storage = Arc::new(RecordingStorage::default());
     let fixture = start_built(server_builder(storage.clone()).sse(false), storage).await;
@@ -826,7 +829,7 @@ async fn broadcast_event_reaches_subscribers_with_get_sse_off() {
     assert_no_calls(&fixture.storage, "broadcast_event with GET SSE off");
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcast_event_with_no_subscriber_succeeds() {
     let fixture = start().await;
     let sessions = &fixture.sessions;
@@ -845,7 +848,7 @@ async fn broadcast_event_with_no_subscriber_succeeds() {
 }
 
 #[cfg(feature = "dynamic-tools")]
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tool_changes_reach_subscribers() {
     let fixture = start().await;
     let registry = &fixture.registry;
