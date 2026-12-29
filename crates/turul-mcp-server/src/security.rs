@@ -419,8 +419,10 @@ impl SecurityMiddleware {
         params: Option<&Value>,
         session: Option<&SessionContext>,
     ) -> Result<(), McpError> {
-        // Rate limiting check
-        if let Some(rate_limiter) = &self.rate_limiter
+        // Counted per session, so 2025-11-25 only. A 2026-07-28 request has an id of its
+        // own: its entry would limit nothing and never be used again.
+        if cfg!(feature = "protocol-2025-11-25")
+            && let Some(rate_limiter) = &self.rate_limiter
             && let Some(session) = session
         {
             rate_limiter.check_rate_limit(&session.session_id)?;
