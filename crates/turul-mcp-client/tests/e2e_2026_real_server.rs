@@ -323,11 +323,7 @@ async fn client_mirrors_mcp_param_headers_from_x_mcp_header_annotations() {
     assert!(text.contains("ran in  padded "), "{text}");
 }
 
-#[tokio::test]
-async fn client_subscriptions_listen_receives_filtered_notifications() {
-    // Real server with the broadcast-triggering tool; the client opens a
-    // listen stream, a second request triggers server-wide broadcasts, and
-    // only the opted-in type arrives — stamped with the subscription id.
+async fn start_listen_server() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
@@ -350,6 +346,15 @@ async fn client_subscriptions_listen_receives_filtered_notifications() {
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
+    url
+}
+
+#[tokio::test]
+async fn client_subscriptions_listen_receives_filtered_notifications() {
+    // Real server with the broadcast-triggering tool; the client opens a
+    // listen stream, a second request triggers server-wide broadcasts, and
+    // only the opted-in type arrives — stamped with the subscription id.
+    let url = start_listen_server().await;
 
     let transport = Box::new(HttpTransport::new(&url).unwrap());
     let client = McpClient::new(transport, ClientConfig::default());
@@ -735,4 +740,30 @@ async fn progress_feed_and_discovered_server_accessors() {
     assert_eq!(events.len(), 1, "exactly one progress event: {events:?}");
     assert_eq!(events[0]["progressToken"], json!("tok-e2e"), "{events:?}");
     assert_eq!(events[0]["progress"], json!(0.5));
+}
+
+/// The client's timeout bounds a request. A listen stream stays open until it is dropped.
+#[tokio::test]
+async fn a_listen_stream_outlives_the_request_timeout() {
+    let url = start_listen_server().await;
+    let timeout = std::time::Duration::from_millis(500);
+    let http = reqwest::Client::builder().timeout(timeout).build().unwrap();
+    let transport = Box::new(HttpTransport::with_client(&url, http).unwrap());
+    let client = McpClient::new(transport, ClientConfig::default());
+    client.connect().await.expect("connect");
+    let mut stream = client
+        .subscriptions_listen(json!({ "resourcesListChanged": true }))
+        .await
+        .expect("listen");
+
+    tokio::time::sleep(timeout * 2).await;
+    client
+        .call_tool("emit_once", json!({}))
+        .await
+        .expect("emit tool");
+    let event = tokio::time::timeout(std::time::Duration::from_secs(5), stream.next())
+        .await
+        .expect("a notification must arrive")
+        .expect("the stream must still be open");
+    assert_eq!(event["method"], "notifications/resources/list_changed");
 }

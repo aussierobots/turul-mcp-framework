@@ -245,8 +245,8 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
     );
     assert_eq!(ack["method"], "notifications/subscriptions/acknowledged");
     assert_eq!(
-        ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], "7",
-        "subscriptionId must match the listen request id"
+        ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 7,
+        "subscriptionId must match the listen request id, its JSON type included"
     );
     assert_eq!(ack["params"]["notifications"]["resourcesListChanged"], true);
     assert_eq!(
@@ -318,7 +318,7 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
 
     for event in &delivered {
         assert_eq!(
-            event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], "7",
+            event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 7,
             "every notification on the stream must carry the subscription id: {event}"
         );
         if event["method"] == "notifications/resources/updated" {
@@ -526,7 +526,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
     );
     assert_eq!(
         tools_event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
-        serde_json::json!("41"),
+        serde_json::json!(41),
         "each stream is stamped with its OWN listen request id: {tools_event}"
     );
 
@@ -540,7 +540,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
     );
     assert_eq!(
         prompts_event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
-        serde_json::json!("42"),
+        serde_json::json!(42),
         "{prompts_event}"
     );
 
@@ -593,6 +593,6 @@ async fn dropping_one_subscription_leaves_others_delivering() {
     assert_eq!(event["method"], "notifications/tools/list_changed");
     assert_eq!(
         event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
-        serde_json::json!("52")
+        serde_json::json!(52)
     );
 }
