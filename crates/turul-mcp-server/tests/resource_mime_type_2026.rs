@@ -144,7 +144,7 @@ impl McpResource for JsonResource {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("resource-mime-2026")
@@ -153,13 +153,10 @@ async fn start_server() -> String {
         .resource(JsonResource)
         .resource(BinaryResource)
         .test_mode()
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -181,7 +178,7 @@ async fn start_server() -> String {
 /// verified by re-introducing a restrictive allowlist and watching the test
 /// still pass. This helper exercises the real path.
 async fn start_server_with_security() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("resource-mime-2026-secured")
@@ -189,13 +186,10 @@ async fn start_server_with_security() -> String {
         .resource(MarkdownResource)
         .resource(JsonResource)
         .resource(BinaryResource)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -242,7 +236,7 @@ async fn post(
     resp.json().await.expect("json body")
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn read_reports_the_mime_type_that_list_advertises() {
     let url = start_server().await;
 
@@ -307,7 +301,7 @@ async fn read_reports_the_mime_type_that_list_advertises() {
 /// 2026-08-15. Found by upstream's conformance suite (`resources-read-binary`);
 /// every resource fixture in this repo used `file:///…ext` URIs, so the one
 /// configuration that broke was the one nothing exercised.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_binary_resource_with_no_file_extension_is_readable() {
     let url = start_server_with_security().await;
 

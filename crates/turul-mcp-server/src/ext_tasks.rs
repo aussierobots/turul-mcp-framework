@@ -26,7 +26,10 @@
 //! mutually-untrusting callers must configure OAuth.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+
+use turul_rt_core::{JoinHandle, ScopeHandle};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -129,11 +132,13 @@ fn owner_from_session(session: &Option<SessionContext>) -> Option<String> {
 /// handles, a local fast path for cancel.
 pub struct ExtTasksRuntime {
     store: Arc<dyn TaskStore>,
-    /// Abort handles for cooperative cancel, best-effort and instance-local:
+    /// Running workers, for cooperative cancel, best-effort and instance-local:
     /// a cancel arriving on another instance still flips the stored status,
     /// which the worker observes on its next poll. This only makes the local
     /// case immediate.
-    aborts: Mutex<HashMap<String, tokio::task::AbortHandle>>,
+    workers: Mutex<HashMap<String, JoinHandle<()>>>,
+    /// The running server's scope, which owns every creation and every worker.
+    scope: OnceLock<ScopeHandle>,
 }
 
 impl ExtTasksRuntime {
@@ -141,7 +146,33 @@ impl ExtTasksRuntime {
     pub fn new(store: Arc<dyn TaskStore>) -> Self {
         Self {
             store,
-            aborts: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
+            scope: OnceLock::new(),
+        }
+    }
+
+    /// Gives the workers the scope they run on. The server that starts calls it once.
+    pub(crate) fn run_on(&self, scope: ScopeHandle) {
+        let _ = self.scope.set(scope);
+    }
+
+    /// Sweeps the store every `interval`, the first time one interval from now.
+    pub(crate) async fn sweep(
+        self: Arc<Self>,
+        policy: turul_mcp_ext_tasks::RetentionPolicy,
+        interval: Duration,
+    ) {
+        loop {
+            crate::rt::sleep(interval).await;
+            match self.store.sweep(chrono::Utc::now(), &policy).await {
+                Ok(report) if report.failed.is_empty() && report.deleted.is_empty() => {}
+                Ok(report) => tracing::info!(
+                    failed = report.failed.len(),
+                    deleted = report.deleted.len(),
+                    "ext-tasks retention sweep"
+                ),
+                Err(e) => warn!(error = %e, "ext-tasks retention sweep failed"),
+            }
         }
     }
 
@@ -153,15 +184,35 @@ impl ExtTasksRuntime {
     /// Creates the task durably, spawns the worker, and returns the
     /// `CreateTaskResult` for the originating `tools/call`.
     ///
+    /// Dropping the returned future, as a client that disconnects does, does not stop the
+    /// creation: a task that was written always gets its worker.
+    ///
     /// # Errors
     ///
     /// Returns `McpError::ToolExecutionError` when the task store rejects the create.
     ///
     /// # Panics
     ///
-    /// Panics if the internal abort-handle mutex is poisoned.
+    /// Panics if the internal worker mutex is poisoned.
     pub async fn create_and_spawn(
         self: &Arc<Self>,
+        tool: Arc<dyn McpTool>,
+        args: Value,
+        session: Option<SessionContext>,
+    ) -> McpResult<CreateTaskResult> {
+        let runtime = Arc::clone(self);
+        let scope = self
+            .scope
+            .get()
+            .ok_or_else(|| McpError::configuration("tasks run once the server has started"))?;
+        scope
+            .spawn(async move { runtime.create(tool, args, session).await })
+            .await
+            .map_err(|e| McpError::ToolExecutionError(format!("task creation: {e}")))?
+    }
+
+    async fn create(
+        self: Arc<Self>,
         tool: Arc<dyn McpTool>,
         args: Value,
         session: Option<SessionContext>,
@@ -196,15 +247,20 @@ impl ExtTasksRuntime {
             .await
             .map_err(|e| McpError::ToolExecutionError(format!("task store: {e}")))?;
 
-        let runtime = Arc::clone(self);
+        let runtime = Arc::clone(&self);
         let worker_task_id = task_id.clone();
-        let handle = tokio::spawn(async move {
-            runtime.worker(worker_task_id, tool, args, session).await;
-        });
-        self.aborts
-            .lock()
-            .expect("aborts lock")
-            .insert(task_id, handle.abort_handle());
+        // Held across the spawn, so that a worker which finishes at once removes its handle
+        // after it was inserted.
+        let mut workers = self.workers.lock().expect("workers lock");
+        let worker = self
+            .scope
+            .get()
+            .expect("a creation runs on it")
+            .spawn(async move {
+                runtime.worker(worker_task_id, tool, args, session).await;
+            });
+        workers.insert(task_id, worker);
+        drop(workers);
 
         Ok(CreateTaskResult::new(Task {
             status: TaskStatus::Working,
@@ -324,10 +380,8 @@ impl ExtTasksRuntime {
                                 break None;
                             }
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(
-                            POLL_INTERVAL_MS as u64,
-                        ))
-                        .await;
+                        crate::rt::sleep(std::time::Duration::from_millis(POLL_INTERVAL_MS as u64))
+                            .await;
                     };
 
                     let Some(state) = resumed else { return };
@@ -363,7 +417,7 @@ impl ExtTasksRuntime {
             Ok(result) => self.store.complete(task_id, result).await,
             Err(error) => self.store.fail(task_id, error).await,
         };
-        self.aborts.lock().expect("aborts lock").remove(task_id);
+        self.workers.lock().expect("workers lock").remove(task_id);
         match stored {
             Ok(state) => {
                 debug!(task_id, "task reached terminal status");
@@ -405,7 +459,7 @@ impl ExtTasksRuntime {
             // worker on any instance — including one parked waiting for input
             // — sees it on its next poll and stops. Aborting here just makes
             // the same-instance case immediate.
-            if let Some(handle) = self.aborts.lock().expect("aborts lock").remove(task_id) {
+            if let Some(handle) = self.workers.lock().expect("workers lock").remove(task_id) {
                 handle.abort();
             }
         }

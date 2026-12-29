@@ -34,3 +34,7 @@ Cargo.lock
 # .claude/agents/ is intentionally tracked (shared subagents); everything else is local.
 .claude/*
 !.claude/agents/
+__pycache__/
+
+# Pinned clones of turul-rt and turul-http (scripts/fetch-turul.sh)
+.turul/

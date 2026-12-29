@@ -78,6 +78,9 @@ pub mod prelude;
 pub mod protocol;
 mod request_body;
 pub mod routes;
+mod rt;
+#[cfg(feature = "protocol-2026-07-28")]
+mod serve;
 pub mod server;
 pub mod session_handler;
 pub mod sse;
@@ -97,11 +100,13 @@ pub use origin::OriginPolicy;
 pub use protocol::{
     McpProtocolVersion, extract_last_event_id, extract_protocol_version, extract_session_id,
 };
-pub use routes::{RouteBody, RouteHandler, RouteRegistry, RouteValidationError};
+pub use routes::{RouteBody, RouteHandler, RouteRegistry, RouteValidationError, route_body};
+#[cfg(feature = "protocol-2026-07-28")]
+pub use serve::McpHandler;
+#[cfg(feature = "protocol-2025-11-25")]
+pub use server::PreboundListener;
 /// HTTP MCP server implementation with builder pattern and configuration
-pub use server::{
-    HttpMcpServer, HttpMcpServerBuilder, PreboundListener, ServerConfig, ServerStats,
-};
+pub use server::{HttpMcpServer, HttpMcpServerBuilder, ServerConfig, ServerStats};
 /// Session-aware request handler with SSE streaming capabilities
 pub use session_handler::{SessionMcpHandler, SessionSseStream};
 /// SSE stream management with connection tracking and event delivery

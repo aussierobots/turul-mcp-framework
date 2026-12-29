@@ -32,19 +32,16 @@ impl EchoTool {
 /// Start a 2026 server on an ephemeral port and return its `/mcp` URL once it
 /// accepts connections.
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("surface-2026-test")
         .version("0.4.0")
         .tool(EchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -66,7 +63,7 @@ fn meta() -> serde_json::Value {
     })
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn get_returns_405_method_not_allowed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -104,7 +101,7 @@ async fn get_returns_405_method_not_allowed() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn get_with_last_event_id_returns_405() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -125,7 +122,7 @@ async fn get_with_last_event_id_returns_405() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn delete_returns_405_method_not_allowed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -154,7 +151,7 @@ async fn delete_returns_405_method_not_allowed() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn inbound_mcp_session_id_is_ignored_and_never_echoed() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -196,7 +193,7 @@ async fn inbound_mcp_session_id_is_ignored_and_never_echoed() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn responses_never_mint_session_ids() {
     let url = start_server().await;
     let client = reqwest::Client::new();

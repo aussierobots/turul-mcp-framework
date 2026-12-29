@@ -137,6 +137,7 @@ pub struct McpServerBuilder {
     bind_address: SocketAddr,
     /// Caller-bound socket the server serves on instead of binding.
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<turul_http_mcp_server::PreboundListener>,
     #[cfg(feature = "http")]
     mcp_path: String,
@@ -339,6 +340,7 @@ impl McpServerBuilder {
             #[cfg(feature = "http")]
             bind_address: "127.0.0.1:8000".parse().unwrap(),
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             listener: None,
             #[cfg(feature = "http")]
             mcp_path: "/mcp".to_string(),
@@ -1758,6 +1760,7 @@ impl McpServerBuilder {
         self
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Serves on a socket the caller has already bound, instead of
     /// binding `bind_address`. Sets `bind_address` to its local address. To
     /// start on a free port, bind `127.0.0.1:0` and pass that listener here;
@@ -2264,42 +2267,11 @@ impl McpServerBuilder {
                     ))),
                 );
 
-                // The retention sweep runs only when configured.
-                if let Some((policy, interval)) = self.ext_task_retention.take() {
-                    // ONE configuration point: this also tells a backend that
-                    // can expire items itself (DynamoDB's `ttlEpoch`) what the
-                    // policy is, so native expiry and the sweep agree instead
-                    // of needing to be configured separately.
-                    runtime.store().configure_retention(&policy);
-                    let swept = Arc::clone(&runtime);
-                    tracing::info!(
-                        interval_secs = interval.as_secs(),
-                        ?policy,
-                        "ext-tasks retention sweep enabled"
-                    );
-                    tokio::spawn(async move {
-                        let mut ticker = tokio::time::interval(interval);
-                        // The first tick fires immediately; skip it so startup
-                        // is not a sweep.
-                        ticker.tick().await;
-                        loop {
-                            ticker.tick().await;
-                            match swept.store().sweep(chrono::Utc::now(), &policy).await {
-                                Ok(report) => {
-                                    if !report.failed.is_empty() || !report.deleted.is_empty() {
-                                        tracing::info!(
-                                            failed = report.failed.len(),
-                                            deleted = report.deleted.len(),
-                                            "ext-tasks retention sweep"
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!(error = %e, "ext-tasks retention sweep failed")
-                                }
-                            }
-                        }
-                    });
+                // ONE configuration point: this also tells a backend that can expire items
+                // itself (DynamoDB's `ttlEpoch`) what the policy is, so native expiry and the
+                // sweep agree instead of needing to be configured separately.
+                if let Some((policy, _)) = &self.ext_task_retention {
+                    runtime.store().configure_retention(policy);
                 }
                 self.capabilities
                     .extensions
@@ -2336,6 +2308,8 @@ impl McpServerBuilder {
             #[cfg(feature = "ext-tasks")]
             ext_tasks_runtime,
             #[cfg(feature = "ext-tasks")]
+            self.ext_task_retention,
+            #[cfg(feature = "ext-tasks")]
             Arc::new(self.ext_task_tools),
             self.strict_lifecycle,
             self.middleware_stack,
@@ -2348,6 +2322,7 @@ impl McpServerBuilder {
             #[cfg(feature = "http")]
             self.bind_address,
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             self.listener,
             #[cfg(feature = "http")]
             self.mcp_path,

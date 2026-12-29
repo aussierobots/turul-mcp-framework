@@ -108,7 +108,7 @@ impl EmitChangesTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("subscriptions-2026-test")
@@ -117,13 +117,10 @@ async fn start_server() -> String {
         .tool(EmitChangesTool::default())
         .with_resources()
         .with_prompts()
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -196,7 +193,7 @@ where
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn listen_acks_first_then_delivers_only_requested_types() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -245,8 +242,8 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
     );
     assert_eq!(ack["method"], "notifications/subscriptions/acknowledged");
     assert_eq!(
-        ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], "7",
-        "subscriptionId must match the listen request id"
+        ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 7,
+        "subscriptionId must match the listen request id, its JSON type included"
     );
     assert_eq!(ack["params"]["notifications"]["resourcesListChanged"], true);
     assert_eq!(
@@ -318,7 +315,7 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
 
     for event in &delivered {
         assert_eq!(
-            event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], "7",
+            event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"], 7,
             "every notification on the stream must carry the subscription id: {event}"
         );
         if event["method"] == "notifications/resources/updated" {
@@ -330,7 +327,7 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn listen_requires_sse_accept() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -355,21 +352,18 @@ async fn listen_requires_sse_accept() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn listen_ack_omits_unsupported_types() {
     // Server WITHOUT prompts: promptsListChanged requested but unsupported →
     // omitted from the acknowledged filter.
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("subscriptions-2026-noprompts")
         .version("0.4.0")
         .tool(EchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -416,7 +410,7 @@ async fn listen_ack_omits_unsupported_types() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resources_subscribe_capability_is_advertised_truthfully() {
     // The 2026 transport serves per-URI resources/updated via
     // subscriptions/listen, so a server WITH resources must advertise
@@ -494,7 +488,7 @@ async fn trigger_emit(client: &reqwest::Client, url: &str) {
 /// stamped with their OWN subscriptionId; and notifications/message rides
 /// neither ("the server MUST NOT deliver it on a subscriptions/listen
 /// stream").
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn concurrent_subscriptions_receive_their_own_subsets() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -526,7 +520,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
     );
     assert_eq!(
         tools_event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
-        serde_json::json!("41"),
+        serde_json::json!(41),
         "each stream is stamped with its OWN listen request id: {tools_event}"
     );
 
@@ -540,7 +534,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
     );
     assert_eq!(
         prompts_event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
-        serde_json::json!("42"),
+        serde_json::json!(42),
         "{prompts_event}"
     );
 
@@ -562,7 +556,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
 
 /// Dropping one listen stream must not disturb a surviving one — the server
 /// unregisters the dropped connection and keeps delivering to the rest.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dropping_one_subscription_leaves_others_delivering() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -593,6 +587,6 @@ async fn dropping_one_subscription_leaves_others_delivering() {
     assert_eq!(event["method"], "notifications/tools/list_changed");
     assert_eq!(
         event["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
-        serde_json::json!("52")
+        serde_json::json!(52)
     );
 }

@@ -11,7 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 `turul-http-mcp-server` 0.4.18 → 0.4.19. `turul-mcp-oauth` 0.4.10 → 0.4.11,
 `turul-mcp-server` 0.4.27 → 0.4.28 and `turul-mcp-aws-lambda` 0.4.19 → 0.4.20,
-because their pins move.
+because their pins move and for the fixes below. `turul-mcp-client` 0.4.23 → 0.4.24.
+
+### Fixed
+
+- **Streamed replies no longer stall for 40 ms.** The HTTP server sets
+  `TCP_NODELAY`. Without it, a later event of a reply waited for the client's
+  delayed acknowledgement of an earlier one: 64 connections got about 1,550
+  streamed calls a second, whatever was asked of the server.
+- **A numeric subscription id stays a number.** On a `subscriptions/listen`
+  stream, `io.modelcontextprotocol/subscriptionId` has the JSON type of the
+  request's id, as the schema requires. An id of `7` came back as `"7"`. String
+  ids, which `turul-mcp-client` sends, are unchanged.
+- **A client that disconnects while its task is being created** no longer leaves
+  a task that is `working` for ever. The creation runs to its end and the task
+  gets its worker.
+- **The client's listen streams stay open.** The 30 s request timeout ended a
+  `subscriptions_listen` stream. It now bounds only the start of the reply.
 
 ### Security
 

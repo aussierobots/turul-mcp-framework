@@ -109,6 +109,8 @@ members = [
   "tests-ext-tasks",
   # Client against a real OAuth resource server, per crypto backend.
   "tests-oauth-e2e",
+  # Performance baselines, built by a CI gate and run by hand.
+  "benchmarks",
   "tests/resources",
   "tests/prompts",
   "tests/tools",
@@ -193,6 +195,7 @@ default-members = [
 ]
 
 exclude = [
+  ".turul",
   # Archived examples: kept for reference, deliberately not built.
   # See EXAMPLES.md §Archived for why each was retired.
   "examples/archived",
@@ -252,6 +255,15 @@ bytes = "1"
 # every crate; 0.1 is not referenced anywhere on this branch.
 turul-rpc = { version = "0.2", default-features = false }
 
+# turul-rt and turul-http, from the clones scripts/fetch-turul.sh makes at the revisions in
+# ci/. Libraries use the contracts; examples and tests are applications and use the facade.
+turul-rt-core = { path = ".turul/turul-rt/crates/turul-rt-core", version = "0.0.1" }
+turul-rt = { path = ".turul/turul-rt/crates/turul-rt", version = "0.0.1", default-features = false }
+# The backends, which only tests name.
+turul-rt-tokio = { path = ".turul/turul-rt/crates/turul-rt-tokio", version = "0.0.1" }
+turul-rt-native = { path = ".turul/turul-rt/crates/turul-rt-native", version = "0.0.1" }
+turul-http = { path = ".turul/turul-http/crates/turul-http", version = "0.0.1" }
+
 # turul-jwt-validator — generic JWT/JWKS validator, upstream of what was
 # turul-mcp-oauth::jwt. Published crates.io pin (not a path dep) so the branch
 # builds without a sibling checkout. Neither this nor `jsonwebtoken` below names
@@ -275,7 +287,7 @@ turul-mcp-server-state-storage = { version = "0.4.5", path = "crates/turul-mcp-s
 turul-http-mcp-server = { version = "0.4.19", path = "crates/turul-http-mcp-server" }
 turul-mcp-server = { version = "0.4.28", path = "crates/turul-mcp-server" }
 turul-mcp-derive = { version = "0.4.12", path = "crates/turul-mcp-derive" }
-turul-mcp-client = { version = "0.4.23", path = "crates/turul-mcp-client" }
+turul-mcp-client = { version = "0.4.24", path = "crates/turul-mcp-client" }
 turul-mcp-ext-apps = { version = "0.1.7", path = "crates/turul-mcp-ext-apps" }
 turul-mcp-ext-server-card = { version = "0.1.2", path = "crates/turul-mcp-ext-server-card" }
 turul-mcp-ext-skills = { version = "0.1.6", path = "crates/turul-mcp-ext-skills" }

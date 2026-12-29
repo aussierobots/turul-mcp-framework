@@ -106,7 +106,7 @@ impl McpPrompt for ArgPrompt {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("list-pagination-2026")
@@ -124,13 +124,10 @@ async fn start_server() -> String {
         .prompt(NamedPrompt("gamma"))
         .prompt(ArgPrompt)
         .test_mode()
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -240,14 +237,14 @@ async fn assert_invalid_cursor_rejected(url: &str, method: &str) {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resources_list_paginates_and_rejects_an_invalid_cursor() {
     let url = start_server().await;
     assert_walk_matches_listing(&url, "resources/list", "resources", "uri").await;
     assert_invalid_cursor_rejected(&url, "resources/list").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resource_templates_list_paginates_and_rejects_an_invalid_cursor() {
     let url = start_server().await;
     assert_walk_matches_listing(
@@ -260,7 +257,7 @@ async fn resource_templates_list_paginates_and_rejects_an_invalid_cursor() {
     assert_invalid_cursor_rejected(&url, "resources/templates/list").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompts_list_paginates_and_rejects_an_invalid_cursor() {
     let url = start_server().await;
     assert_walk_matches_listing(&url, "prompts/list", "prompts", "name").await;
@@ -270,7 +267,7 @@ async fn prompts_list_paginates_and_rejects_an_invalid_cursor() {
 /// Server §Resources: "Do not enumerate dynamic template instances in
 /// resources/list" — the two listings partition the registered resources, so a
 /// walk of one never yields an entry belonging to the other.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn the_two_resource_listings_do_not_overlap() {
     let url = start_server().await;
     let (resources, _) = walk(&url, "resources/list", "resources", "uri", 1).await;

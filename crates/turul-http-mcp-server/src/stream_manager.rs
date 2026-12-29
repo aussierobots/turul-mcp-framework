@@ -249,9 +249,9 @@ impl StreamManager {
             }
 
             // Then stream real-time events from the dedicated channel
-            let mut keepalive_interval = tokio::time::interval(
-                tokio::time::Duration::from_secs(config.keepalive_interval_seconds)
-            );
+            let interval = std::time::Duration::from_secs(config.keepalive_interval_seconds);
+            // The first is due at once.
+            let mut keepalive = Box::pin(crate::rt::sleep(std::time::Duration::ZERO));
 
             loop {
                 tokio::select! {
@@ -270,7 +270,8 @@ impl StreamManager {
                     },
 
                     // Keep-alive pings (comment-style to preserve Last-Event-ID for resumability)
-                    _ = keepalive_interval.tick() => {
+                    _ = &mut keepalive => {
+                        keepalive.set(crate::rt::sleep(interval));
                         let keepalive_event = SseEvent {
                             id: 0, // Will be ignored - comment-style keepalives don't have id field
                             timestamp: chrono::Utc::now().timestamp_millis() as u64,

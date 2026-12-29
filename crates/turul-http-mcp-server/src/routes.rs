@@ -5,6 +5,7 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
+#[cfg(feature = "protocol-2025-11-25")]
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode};
 use std::sync::Arc;
@@ -13,7 +14,22 @@ use std::sync::Arc;
 ///
 /// Both `hyper::body::Incoming` (HTTP server) and `Full<Bytes>` (Lambda)
 /// can be boxed into this type, making route handlers transport-portable.
+#[cfg(feature = "protocol-2025-11-25")]
 pub type RouteBody = http_body_util::combinators::UnsyncBoxBody<Bytes, hyper::Error>;
+
+/// Body that route handlers read and answer with, the same on every transport.
+#[cfg(feature = "protocol-2026-07-28")]
+pub type RouteBody = turul_http::Body;
+
+/// Returns a body that holds `bytes`, for either protocol build.
+pub fn route_body(bytes: impl Into<Bytes>) -> RouteBody {
+    #[cfg(feature = "protocol-2025-11-25")]
+    return Full::new(bytes.into())
+        .map_err(|never| match never {})
+        .boxed_unsync();
+    #[cfg(feature = "protocol-2026-07-28")]
+    return RouteBody::full(bytes);
+}
 
 /// Handles requests for a custom HTTP route.
 #[async_trait]
@@ -117,11 +133,7 @@ impl RouteValidationError {
         Response::builder()
             .status(StatusCode::BAD_REQUEST)
             .header("Content-Type", "text/plain")
-            .body(
-                Full::new(Bytes::from(format!("Bad Request: {}", self)))
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(format!("Bad Request: {}", self)))
             .unwrap()
     }
 }

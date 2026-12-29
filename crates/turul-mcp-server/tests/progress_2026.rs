@@ -31,20 +31,37 @@ impl WorkerTool {
     }
 }
 
+/// Emits several progress notifications, each written to the response on its own.
+#[derive(McpTool, Clone, Default)]
+#[tool(name = "chatty", description = "Works with much progress", output = String)]
+struct ChattyTool {}
+
+impl ChattyTool {
+    async fn execute(&self, session: Option<SessionContext>) -> McpResult<String> {
+        if let Some(session) = session {
+            for step in 1..=8 {
+                session
+                    .notify_request_progress(f64::from(step), Some(8.0))
+                    .await;
+                tokio::task::yield_now().await;
+            }
+        }
+        Ok("done".to_string())
+    }
+}
+
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("progress-2026-test")
         .version("0.4.0")
         .tool(WorkerTool::default())
-        .listener(listener)
+        .tool(ChattyTool::default())
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -132,7 +149,7 @@ fn progress_notifications(events: &[serde_json::Value]) -> Vec<&serde_json::Valu
 /// The server identity is stamped on the SSE path too, not just plain JSON —
 /// both frame types leave through the same dispatch, and this is what stops
 /// them drifting apart.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn sse_result_frame_carries_server_info_meta() {
     let url = start_server().await;
     let events = call_worker(&url, Some(serde_json::json!("tok-1"))).await;
@@ -162,7 +179,7 @@ async fn sse_result_frame_carries_server_info_meta() {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn progress_echoes_the_request_string_token() {
     let url = start_server().await;
     let events = call_worker(&url, Some(serde_json::json!("tok-1"))).await;
@@ -180,7 +197,7 @@ async fn progress_echoes_the_request_string_token() {
     assert_eq!(progress[0]["params"]["total"], serde_json::json!(1.0));
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn progress_preserves_a_numeric_token() {
     let url = start_server().await;
     let events = call_worker(&url, Some(serde_json::json!(7))).await;
@@ -198,7 +215,7 @@ async fn progress_preserves_a_numeric_token() {
 /// originating request. The server enforces this structurally — with no token
 /// and an Accept that allows either framing, the reply is a single JSON object,
 /// so there is no stream on which a notification could be delivered at all.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn no_token_means_no_progress_notifications() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -268,7 +285,7 @@ fn numeric_token_parses_into_call_params() {
 
 /// Progress §Behavior: "Progress notifications MUST stop after completion" —
 /// the final response terminates the stream; nothing follows it.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn progress_stops_after_completion() {
     let url = start_server().await;
     let events = call_worker(&url, Some(serde_json::json!("tok-done"))).await;
@@ -295,7 +312,7 @@ async fn progress_stops_after_completion() {
 /// request opted into request-scoped notifications with a `progressToken`.
 /// Plain JSON is the broader-support path and the only one that can carry
 /// header/capability errors on a 4xx.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn combined_accept_uses_json_without_a_token_and_sse_with_one() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -337,4 +354,45 @@ async fn combined_accept_uses_json_without_a_token_and_sse_with_one() {
             "progressToken={token:?} must be answered with {expected}, got {got:?}"
         );
     }
+}
+
+/// A streamed reply is several small writes. Unless the server sets `TCP_NODELAY`, a later one
+/// waits for the client's delayed acknowledgement of an earlier one, 40 ms on Linux.
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+async fn streamed_replies_do_not_wait_for_delayed_acknowledgements() {
+    const CALLS: u32 = 100;
+    let url = start_server().await;
+    let client = reqwest::Client::new();
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "chatty", "arguments": {}, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": "test-client", "version": "1.0.0" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "progressToken": "p"
+        } }
+    });
+    let started = std::time::Instant::now();
+    for _ in 0..CALLS {
+        let reply = client
+            .post(&url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "tools/call")
+            .header("Mcp-Name", "chatty")
+            .json(&body)
+            .send()
+            .await
+            .expect("chatty POST")
+            .text()
+            .await
+            .expect("chatty reply");
+        assert_eq!(
+            reply.matches("notifications/progress").count(),
+            8,
+            "{reply}"
+        );
+    }
+    let each = started.elapsed() / CALLS;
+    assert!(each < Duration::from_millis(20), "{each:?} for each call");
 }

@@ -20,10 +20,9 @@ use crate::transport::{
 /// Accept header for MCP POST requests; the spec requires both media types.
 const MCP_POST_ACCEPT: &str = "application/json, text/event-stream";
 
-/// The per-request timeout on wasm32, where fetch has no client-level one;
-/// native clients set the same 30 s on the client.
-#[cfg(target_arch = "wasm32")]
-const WASM_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Bounds a whole request, and the head of a reply that streams. Native clients set it
+/// on the reqwest client; fetch has no such setting, so on wasm32 it is set per request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// HTTP transport for the MCP client (Streamable HTTP).
 #[derive(Debug)]
@@ -87,7 +86,7 @@ impl HttpTransport {
 
         #[cfg(not(target_arch = "wasm32"))]
         let builder = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(REQUEST_TIMEOUT)
             .user_agent("mcp-client/0.1.0")
             // HTTP/2 keepalives: proactively PING so silent server/intermediary drops
             // surface immediately instead of on the next real request. No-op on h1.
@@ -157,7 +156,7 @@ impl HttpTransport {
 
         #[cfg(not(target_arch = "wasm32"))]
         let mut builder = Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(REQUEST_TIMEOUT)
             .user_agent(user_agent)
             .pool_max_idle_per_host(config.pool_settings.max_idle_per_host as usize)
             .pool_idle_timeout(config.pool_settings.idle_timeout)
@@ -373,7 +372,7 @@ impl HttpTransport {
     ) -> McpClientResult<Response> {
         // fetch has no client-level timeout; this one aborts the whole response.
         #[cfg(target_arch = "wasm32")]
-        let builder = builder.timeout(WASM_REQUEST_TIMEOUT);
+        let builder = builder.timeout(REQUEST_TIMEOUT);
         self.dispatch_untimed(builder, what).await
     }
 
@@ -909,14 +908,23 @@ impl Transport for HttpTransport {
         req_builder = self.apply_request_metadata_headers(req_builder, &request);
         req_builder = self.apply_auth_override(req_builder);
 
-        let response = self
-            .dispatch_untimed(req_builder.json(&request), "Failed to send request")
-            .await?;
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let message = response.text().await.unwrap_or_default();
-            return Err(Self::classify_non_2xx(status, message));
-        }
+        // reqwest's timeout covers the whole body, and this one stays open until the caller
+        // drops it. The one set here replaces the client's; the reply's head is still bounded.
+        #[cfg(not(target_arch = "wasm32"))]
+        let req_builder = req_builder.timeout(Duration::MAX);
+        let response = crate::rt::timeout(REQUEST_TIMEOUT, async {
+            let response = self
+                .dispatch_untimed(req_builder.json(&request), "Failed to send request")
+                .await?;
+            if !response.status().is_success() {
+                let status = response.status().as_u16();
+                let message = response.text().await.unwrap_or_default();
+                return Err(Self::classify_non_2xx(status, message));
+            }
+            Ok(response)
+        })
+        .await
+        .map_err(|_| crate::error::McpClientError::Timeout)??;
 
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         crate::rt::spawn(async move {

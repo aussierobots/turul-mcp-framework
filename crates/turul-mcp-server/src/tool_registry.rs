@@ -386,17 +386,12 @@ impl ToolRegistry {
     /// When a change is detected, reloads the active tool set from storage and
     /// broadcasts `notifications/tools/list_changed` to connected clients.
     ///
-    /// Returns a `JoinHandle` that can be used to abort the polling task on shutdown.
-    pub fn start_polling(
-        self: &Arc<Self>,
-        interval: std::time::Duration,
-    ) -> tokio::task::JoinHandle<()> {
-        let registry = Arc::clone(self);
-        tokio::spawn(async move {
-            // Use sleep instead of interval to avoid the immediate first tick
-            // (tokio::time::interval fires immediately on the first tick)
+    /// Never returns: the caller spawns it, and stops it by dropping it.
+    pub async fn poll(self: Arc<Self>, interval: std::time::Duration) {
+        let registry = self;
+        {
             loop {
-                tokio::time::sleep(interval).await;
+                crate::rt::sleep(interval).await;
 
                 match registry.server_state.get_fingerprint("tools").await {
                     Ok(Some(stored_fp)) => {
@@ -424,7 +419,7 @@ impl ToolRegistry {
                     }
                 }
             }
-        })
+        }
     }
 
     /// Computes the fingerprint for a given active tool subset.
@@ -476,6 +471,14 @@ pub enum SyncResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spawns as the server of this build does.
+    #[cfg(feature = "protocol-2025-11-25")]
+    use tokio::spawn;
+    #[cfg(feature = "protocol-2026-07-28")]
+    fn spawn(future: impl Future<Output = ()> + Send + 'static) -> turul_rt_core::JoinHandle<()> {
+        turul_rt_core::RuntimeHandle::current().spawn(future)
+    }
     use async_trait::async_trait;
     use serde_json::Value;
     use turul_mcp_builders::prelude::*;
@@ -1092,7 +1095,11 @@ mod tests {
         assert_eq!(stored_fp, Some(registry.fingerprint().await));
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_polling_detects_external_fingerprint_change() {
         let storage = test_storage();
         let registry = Arc::new(ToolRegistry::new(
@@ -1123,7 +1130,7 @@ mod tests {
             .unwrap();
 
         // Start polling with very short interval
-        let handle = registry.start_polling(std::time::Duration::from_millis(50));
+        let handle = spawn(Arc::clone(&registry).poll(std::time::Duration::from_millis(50)));
 
         // Wait for poll to detect change
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1150,7 +1157,11 @@ mod tests {
         handle.abort();
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_polling_noop_when_fingerprints_match() {
         let storage = test_storage();
         let registry = Arc::new(ToolRegistry::new(
@@ -1164,7 +1175,7 @@ mod tests {
         let initial_fp = registry.fingerprint().await;
 
         // Start polling — fingerprints match, so nothing should change
-        let handle = registry.start_polling(std::time::Duration::from_millis(50));
+        let handle = spawn(Arc::clone(&registry).poll(std::time::Duration::from_millis(50)));
 
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 

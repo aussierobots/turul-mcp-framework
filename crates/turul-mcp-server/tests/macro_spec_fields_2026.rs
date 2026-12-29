@@ -191,7 +191,7 @@ impl McpPrompt for ResultMetaPrompt {
 }
 
 async fn start() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("macro-spec-fields-2026")
         .version("0.4.0")
@@ -251,12 +251,9 @@ async fn start() -> String {
                 Ok::<Vec<PromptMessage>, McpError>(vec![PromptMessage::text("plain")])
             }
         })
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -307,7 +304,7 @@ fn find<'a>(items: &'a [Value], field: &str, value: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{value} absent: {items:?}"))
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn tool_macros_serve_declared_meta() {
     let url = start().await;
     let tools = list(&url, "tools/list", "tools").await;
@@ -327,7 +324,7 @@ async fn tool_macros_serve_declared_meta() {
     assert_eq!(t["icons"], json!([{ "src": ICON }]), "{t}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resource_macros_serve_declared_fields() {
     let url = start().await;
     let resources = list(&url, "resources/list", "resources").await;
@@ -388,7 +385,7 @@ async fn resource_macros_serve_declared_fields() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resource_templates_serve_declared_fields() {
     let url = start().await;
     let templates = list(&url, "resources/templates/list", "resourceTemplates").await;
@@ -406,7 +403,7 @@ async fn resource_templates_serve_declared_fields() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompt_derive_serves_declared_fields() {
     let url = start().await;
     let prompts = list(&url, "prompts/list", "prompts").await;
@@ -443,7 +440,7 @@ async fn prompt_derive_serves_declared_fields() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompt_get_serves_result_meta_and_runs_validate_args() {
     let url = start().await;
     // The prompt's own `ui` key wins over the caller's echoed one; the
@@ -482,7 +479,7 @@ async fn prompt_get_serves_result_meta_and_runs_validate_args() {
     assert!(body.get("result").is_none(), "{body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompt_get_without_result_meta_is_unchanged() {
     let url = start().await;
     let body = rpc(&url, "prompts/get", json!({ "name": "plain_prompt" })).await;

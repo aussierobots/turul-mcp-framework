@@ -27,11 +27,9 @@ fn builder() -> McpServerBuilder {
 }
 
 async fn start(builder: McpServerBuilder) -> String {
-    let (listener, port) = common::bind_ephemeral();
-    let server = builder.listener(listener).build().expect("build server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let (listener, port) = common::bind().await;
+    let server = builder.build().expect("build server");
+    common::serve(server, listener).await;
     let base = format!("http://127.0.0.1:{port}");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -85,7 +83,7 @@ async fn discover(base: &str) -> Value {
         .unwrap()
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn get_serves_the_card_with_media_type_cors_and_caching() {
     let base = start(builder().with_server_card(card())).await;
     let resp = reqwest::Client::new()
@@ -122,7 +120,7 @@ async fn get_serves_the_card_with_media_type_cors_and_caching() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn card_fields_equal_server_discover() {
     let base = start(builder().with_server_card(card())).await;
     let card: Value = reqwest::get(format!("{base}{CARD_PATH}"))
@@ -143,7 +141,7 @@ async fn card_fields_equal_server_discover() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn matching_if_none_match_is_304() {
     let base = start(builder().with_server_card(card())).await;
     let client = reqwest::Client::new();
@@ -181,7 +179,7 @@ async fn matching_if_none_match_is_304() {
     assert_eq!(resp.status(), 200);
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn head_options_and_other_methods() {
     let base = start(builder().with_server_card(card())).await;
     let client = reqwest::Client::new();
@@ -210,7 +208,7 @@ async fn head_options_and_other_methods() {
     assert_eq!(header(&post, "allow"), "GET, HEAD, OPTIONS");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn route_cors_survives_the_servers_own_cors() {
     // CORS is on by default on the HTTP server; the card's headers must win.
     let base = start(builder().cors(true).with_server_card(card())).await;
@@ -218,7 +216,7 @@ async fn route_cors_survives_the_servers_own_cors() {
     assert_card_cors(&resp);
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_default_build_serves_no_card() {
     let base = start(builder()).await;
     let resp = reqwest::get(format!("{base}{CARD_PATH}")).await.unwrap();

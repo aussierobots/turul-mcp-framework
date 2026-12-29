@@ -375,6 +375,11 @@ impl Drop for ListenRegistration {
 }
 
 impl StreamableHttpHandler {
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn stream_manager(&self) -> Arc<crate::StreamManager> {
+        Arc::clone(&self.stream_manager)
+    }
+
     /// Creates a handler from the server configuration, JSON-RPC dispatcher, session storage, stream manager, advertised server capabilities, middleware stack and optional tool fingerprint.
     pub fn new(
         config: Arc<ServerConfig>,
@@ -1092,7 +1097,7 @@ impl StreamableHttpHandler {
                 JsonRpcMessage::Notification(notification) => {
                     // Sessionless ping notification: dispatch and return 202 Accepted
                     let dispatcher = Arc::clone(&self.dispatcher);
-                    tokio::spawn(async move {
+                    crate::rt::spawn(async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(notification, None)
                             .await
@@ -1625,7 +1630,7 @@ impl StreamableHttpHandler {
                         );
                     }
                 } else {
-                    tokio::spawn(async move {
+                    crate::rt::spawn(async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(
                                 notification_clone,
@@ -1824,8 +1829,8 @@ impl StreamableHttpHandler {
             .register_listen_stream(&session_id, connection_id, tx, allowed_types)
             .await;
 
-        // The subscription id is the JSON-RPC id of the listen request.
-        let subscription_id = request.id.to_string();
+        // The subscription id is the JSON-RPC id of the listen request, a string or a number.
+        let subscription_id = serde_json::json!(request.id);
 
         // Acknowledgement — wire-complete JSON-RPC notification, first frame.
         let mut ack_params = std::collections::HashMap::new();
@@ -1901,10 +1906,7 @@ impl StreamableHttpHandler {
                         .entry("_meta")
                         .or_insert_with(|| serde_json::Value::Object(Default::default()));
                     if let Some(mobj) = meta.as_object_mut() {
-                        mobj.insert(
-                            META_KEY_SUBSCRIPTION_ID.to_string(),
-                            serde_json::Value::String(sub_id.clone()),
-                        );
+                        mobj.insert(META_KEY_SUBSCRIPTION_ID.to_string(), sub_id.clone());
                     }
                 }
             }
@@ -2061,7 +2063,7 @@ impl StreamableHttpHandler {
                 let connection_id_clone = connection_id.clone();
                 let stream_manager_clone = Arc::clone(&self.stream_manager);
 
-                tokio::spawn(async move {
+                crate::rt::spawn(async move {
                     debug!(
                         "Starting progress forwarding task for session: {}",
                         session_id_clone
@@ -2169,7 +2171,7 @@ impl StreamableHttpHandler {
         let headers = context.headers.clone();
         let self_clone = self.clone();
 
-        tokio::spawn(async move {
+        crate::rt::spawn(async move {
             debug!(
                 "Spawning streaming task for request ID: {:?}, wants_sse: {}",
                 request_id, wants_sse
@@ -2253,25 +2255,25 @@ impl StreamableHttpHandler {
                             // CRITICAL: Wait for progress task to complete and drop its sender_clone
                             // This ensures both senders are dropped before the stream tries to close
                             if let Some(completion_rx) = completion_rx {
-                                match tokio::time::timeout(
-                                    tokio::time::Duration::from_millis(100),
+                                match crate::rt::timeout(
+                                    std::time::Duration::from_millis(100),
                                     completion_rx,
                                 )
                                 .await
                                 {
-                                    Ok(Ok(())) => {
+                                    Some(Ok(())) => {
                                         debug!(
                                             "🔍 Main task: progress task completed successfully for request: {:?}",
                                             request_id
                                         );
                                     }
-                                    Ok(Err(_)) => {
+                                    Some(Err(_)) => {
                                         debug!(
                                             "🔍 Main task: progress task completion signal dropped for request: {:?}",
                                             request_id
                                         );
                                     }
-                                    Err(_) => {
+                                    None => {
                                         debug!(
                                             "🔍 Main task: progress task completion timeout for request: {:?}",
                                             request_id
