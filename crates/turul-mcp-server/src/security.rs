@@ -1,20 +1,24 @@
 //! Security Controls for MCP Server
 //!
 //! This module provides comprehensive security features including:
-//! - Request rate limiting
+//! - Request rate limiting per session (2025-11-25 only: 2026-07-28 has no sessions)
 //! - Resource access controls
 //! - Input validation and sanitization
 //! - Security middleware for handlers
 
 use regex::Regex;
 use serde_json::Value;
+#[cfg(feature = "protocol-2025-11-25")]
 use std::collections::HashMap;
+#[cfg(feature = "protocol-2025-11-25")]
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "protocol-2025-11-25")]
 use std::time::{Duration, Instant};
 
 use crate::SessionContext;
 use turul_mcp_protocol::McpError;
 
+#[cfg(feature = "protocol-2025-11-25")]
 /// Rate limiting configuration.
 #[derive(Debug, Clone)]
 pub struct RateLimitConfig {
@@ -26,6 +30,7 @@ pub struct RateLimitConfig {
     pub burst_size: u32,
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
 impl Default for RateLimitConfig {
     fn default() -> Self {
         Self {
@@ -36,9 +41,11 @@ impl Default for RateLimitConfig {
     }
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
 /// Per-session request timestamps and burst count, keyed by session ID.
 type SessionBuckets = Arc<Mutex<HashMap<String, (Vec<Instant>, u32)>>>;
 
+#[cfg(feature = "protocol-2025-11-25")]
 /// Per-session sliding-window rate limiter with a burst allowance.
 #[derive(Debug)]
 pub struct RateLimiter {
@@ -47,6 +54,7 @@ pub struct RateLimiter {
     session_buckets: SessionBuckets,
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
 impl RateLimiter {
     /// Creates a limiter enforcing `config`, with per-session request buckets.
     pub fn new(config: RateLimitConfig) -> Self {
@@ -367,16 +375,18 @@ impl InputValidator {
 
 /// Security middleware for MCP handlers
 pub struct SecurityMiddleware {
+    #[cfg(feature = "protocol-2025-11-25")]
     rate_limiter: Option<RateLimiter>,
     resource_access_control: ResourceAccessControl,
     input_validator: InputValidator,
 }
 
 impl SecurityMiddleware {
-    /// Creates middleware with the default rate limit (100 requests per 60 s window, burst 10),
-    /// resource access control and input validation.
+    /// Creates middleware with resource access control, input validation and, on 2025-11-25,
+    /// the default rate limit (100 requests per 60 s window, burst 10).
     pub fn new() -> Self {
         Self {
+            #[cfg(feature = "protocol-2025-11-25")]
             rate_limiter: Some(RateLimiter::new(RateLimitConfig::default())),
             resource_access_control: ResourceAccessControl::default(),
             input_validator: InputValidator::default(),
@@ -388,12 +398,14 @@ impl SecurityMiddleware {
         &self.resource_access_control
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Enables rate limiting under `config`, replacing any previous limiter.
     pub fn with_rate_limiting(mut self, config: RateLimitConfig) -> Self {
         self.rate_limiter = Some(RateLimiter::new(config));
         self
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Disables rate limiting.
     pub fn without_rate_limiting(mut self) -> Self {
         self.rate_limiter = None;
@@ -419,6 +431,7 @@ impl SecurityMiddleware {
         params: Option<&Value>,
         session: Option<&SessionContext>,
     ) -> Result<(), McpError> {
+        #[cfg(feature = "protocol-2025-11-25")]
         // Rate limiting check
         if let Some(rate_limiter) = &self.rate_limiter
             && let Some(session) = session
@@ -456,6 +469,7 @@ impl SecurityMiddleware {
         Ok(())
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Clean up expired data
     pub fn cleanup(&self) {
         if let Some(rate_limiter) = &self.rate_limiter {
@@ -474,7 +488,9 @@ impl Default for SecurityMiddleware {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::sync::Arc;
 
+    #[cfg(feature = "protocol-2025-11-25")]
     #[test]
     fn test_rate_limiter_basic() {
         let config = RateLimitConfig {
@@ -496,6 +512,7 @@ mod tests {
         assert!(limiter.check_rate_limit("session1").is_err());
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     #[test]
     fn test_rate_limiter_different_sessions() {
         let config = RateLimitConfig {

@@ -4,9 +4,9 @@
 //! resource access controls, rate limiting, and input validation.
 
 use crate::handlers::{McpHandler, ResourcesReadHandler};
-use crate::security::{
-    AccessLevel, InputValidator, RateLimitConfig, ResourceAccessControl, SecurityMiddleware,
-};
+#[cfg(feature = "protocol-2025-11-25")]
+use crate::security::RateLimitConfig;
+use crate::security::{AccessLevel, InputValidator, ResourceAccessControl, SecurityMiddleware};
 use crate::uri_template::{UriTemplate, VariableValidator};
 use crate::{McpResult, SessionContext};
 use async_trait::async_trait;
@@ -14,6 +14,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
+#[cfg(feature = "protocol-2025-11-25")]
 use std::time::Duration;
 use turul_mcp_builders::prelude::*;
 use turul_mcp_protocol::meta;
@@ -323,6 +324,7 @@ async fn test_security_requires_session() {
 // Rate limiting
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "protocol-2025-11-25")]
 #[tokio::test]
 async fn test_rate_limiting_integration() {
     let template = UriTemplate::new("file:///secure/{user_id}/data.json")
