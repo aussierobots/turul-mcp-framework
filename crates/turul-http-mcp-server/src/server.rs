@@ -481,6 +481,11 @@ impl HttpMcpServer {
         loop {
             let (stream, peer_addr) = listener.accept().await?;
             debug!("New connection from {}", peer_addr);
+            // Without this, a streamed reply's later events wait for the client's delayed
+            // acknowledgement, about 40 ms.
+            if let Err(e) = stream.set_nodelay(true) {
+                debug!("Could not set TCP_NODELAY for {}: {}", peer_addr, e);
+            }
 
             let handler_clone = handler.clone();
             tokio::spawn(async move {
