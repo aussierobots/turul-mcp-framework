@@ -38,7 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `subscriptions/listen` stream with its result, refuses new tasks with -32603,
   gives requests and tasks the grace set with `McpServerBuilder::shutdown_grace`
   (30 s by default), and marks a task that waits for input or outlasts the grace
-  `failed`.
+  `failed`. A request still running when the grace ends is answered -32603, with
+  HTTP 503 where its head was not yet sent.
 
 ### Fixed
 

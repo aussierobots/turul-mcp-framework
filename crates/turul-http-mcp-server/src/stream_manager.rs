@@ -45,6 +45,10 @@ pub struct StreamManager {
     /// Cancelled when the server shuts down; every `subscriptions/listen` stream then ends.
     #[cfg(feature = "protocol-2026-07-28")]
     closing: turul_rt_core::CancellationToken,
+    /// Cancelled when the shutdown grace ends; every request still running is answered with
+    /// an error.
+    #[cfg(feature = "protocol-2026-07-28")]
+    cutting: turul_rt_core::CancellationToken,
 }
 
 /// Configuration for stream management
@@ -152,6 +156,8 @@ impl StreamManager {
         Self {
             #[cfg(feature = "protocol-2026-07-28")]
             closing: turul_rt_core::CancellationToken::new(),
+            #[cfg(feature = "protocol-2026-07-28")]
+            cutting: turul_rt_core::CancellationToken::new(),
             storage,
             connections: Arc::new(RwLock::new(HashMap::new())),
             subscriptions: Arc::new(RwLock::new(HashMap::new())),
@@ -361,6 +367,23 @@ impl StreamManager {
     #[cfg(feature = "protocol-2026-07-28")]
     pub fn close_listen_streams(&self) {
         self.closing.cancel();
+    }
+
+    /// Answers every request still running, and every later one, with an error.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn cut_requests(&self) {
+        self.cutting.cancel();
+    }
+
+    /// Resolves once [`cut_requests`](Self::cut_requests) has been called.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn requests_cut(&self) -> turul_rt_core::CancelledFuture {
+        self.cutting.cancelled()
+    }
+
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn are_requests_cut(&self) -> bool {
+        self.cutting.is_cancelled()
     }
 
     /// Resolves once [`close_listen_streams`](Self::close_listen_streams) has been called.

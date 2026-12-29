@@ -119,9 +119,19 @@ impl RunningMcpServer {
         self.handler.stream_manager().close_listen_streams();
         let http = self.http.take();
         let grace = self.grace;
+        // Not on the scope: an application's own server may still be answering when this
+        // returns.
+        let runtime = RuntimeHandle::current();
+        let streams = self.handler.stream_manager();
+        let timer = runtime.clone();
+        drop(runtime.spawn(async move {
+            timer.sleep_until(timer.now() + grace).await;
+            streams.cut_requests();
+        }));
         let requests = async {
             if let Some(http) = http {
-                http.shutdown(grace).await;
+                // The answers to cut requests still have to be written.
+                http.shutdown(grace + Duration::from_secs(10)).await;
             }
         };
         #[cfg(feature = "ext-tasks")]

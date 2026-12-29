@@ -260,6 +260,64 @@ async fn shutdown_ends_a_listen_stream_with_its_result() {
     );
 }
 
+#[derive(McpTool, Clone, Default)]
+#[tool(name = "stuck", description = "Never answers in time", output = String)]
+struct Stuck {}
+
+impl Stuck {
+    async fn execute(&self, _session: Option<SessionContext>) -> McpResult<String> {
+        let runtime = turul_rt::RuntimeHandle::current();
+        runtime
+            .sleep_until(runtime.now() + Duration::from_secs(60))
+            .await;
+        Ok("late".into())
+    }
+}
+
+/// A request still running when the grace ends is answered with an error, not dropped.
+async fn shutdown_answers_a_request_that_outlasts_the_grace(accept: &'static str) {
+    let (server, url) = server(
+        McpServer::builder()
+            .name("serve-cut")
+            .version("0.5.0")
+            .tool(Stuck::default())
+            .shutdown_grace(Duration::from_millis(500)),
+    )
+    .await;
+    let answer = call(&url, accept, "stuck", json!({}));
+    let runtime = turul_rt::RuntimeHandle::current();
+    runtime
+        .sleep_until(runtime.now() + Duration::from_millis(200))
+        .await;
+
+    let started = std::time::Instant::now();
+    server.shutdown().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "shutdown took {:?}",
+        started.elapsed()
+    );
+
+    let (status, body) = answer.await;
+    let message = if accept == STREAM {
+        assert_eq!(status, 200, "{body}");
+        body.lines()
+            .rev()
+            .find_map(|l| l.strip_prefix("data: "))
+            .expect("a last message")
+    } else {
+        assert_eq!(status, 503, "{body}");
+        &body
+    };
+    let message: Value = serde_json::from_str(message).unwrap();
+    assert_eq!(message["error"]["code"], -32603, "{body}");
+    assert_eq!(
+        message["error"]["message"], "server shutting down",
+        "{body}"
+    );
+    assert_eq!(message["id"], 1, "{body}");
+}
+
 mod on_tokio {
     #[cfg(feature = "ext-tasks")]
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
@@ -270,6 +328,16 @@ mod on_tokio {
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
     async fn shutdown_ends_a_listen_stream_with_its_result() {
         super::shutdown_ends_a_listen_stream_with_its_result().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn shutdown_answers_an_outlasting_json_request() {
+        super::shutdown_answers_a_request_that_outlasts_the_grace("application/json").await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn shutdown_answers_an_outlasting_stream_request() {
+        super::shutdown_answers_a_request_that_outlasts_the_grace(super::STREAM).await;
     }
 
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
@@ -298,6 +366,16 @@ mod on_native {
     #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
     async fn shutdown_ends_a_listen_stream_with_its_result() {
         super::shutdown_ends_a_listen_stream_with_its_result().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn shutdown_answers_an_outlasting_json_request() {
+        super::shutdown_answers_a_request_that_outlasts_the_grace("application/json").await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn shutdown_answers_an_outlasting_stream_request() {
+        super::shutdown_answers_a_request_that_outlasts_the_grace(super::STREAM).await;
     }
 
     #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]

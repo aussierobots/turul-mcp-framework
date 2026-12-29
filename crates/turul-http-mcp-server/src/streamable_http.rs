@@ -2033,6 +2033,11 @@ impl StreamableHttpHandler {
                 {
                     StatusCode::BAD_REQUEST
                 }
+                turul_rpc::JsonRpcResponse::Error(err)
+                    if err.error.code == -32603 && self.stream_manager.are_requests_cut() =>
+                {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
                 _ => StatusCode::OK,
             };
             let body_json = serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_string());
@@ -2445,9 +2450,30 @@ impl StreamableHttpHandler {
         turul_rpc::JsonRpcResponse,
         Option<crate::middleware::SessionInjection>,
     ) {
-        let (response, injection) = self
-            .run_middleware_and_dispatch_inner(request, headers, session, pre_session_extensions)
-            .await;
+        #[cfg(feature = "protocol-2026-07-28")]
+        let id = request.id.clone();
+        let dispatch = self.run_middleware_and_dispatch_inner(
+            request,
+            headers,
+            session,
+            pre_session_extensions,
+        );
+        #[cfg(feature = "protocol-2025-11-25")]
+        let (response, injection) = dispatch.await;
+        // A request the server's shutdown overtakes is dropped, and says so.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let (response, injection) = tokio::select! {
+            answered = dispatch => answered,
+            _ = self.stream_manager.requests_cut() => (
+                turul_rpc::JsonRpcResponse::Error(turul_rpc::JsonRpcError::new(
+                    Some(id),
+                    turul_rpc::error::JsonRpcErrorObject::internal_error(Some(
+                        "server shutting down".to_string(),
+                    )),
+                )),
+                None,
+            ),
+        };
         #[cfg(feature = "protocol-2026-07-28")]
         let response = self.stamp_server_info(response);
         (response, injection)
