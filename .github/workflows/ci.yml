@@ -51,6 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -62,6 +64,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       # The full workspace debug build (all test binaries) overflows the
       # default runner disk — three runs died on "No space left on device"
       # with lld Bus errors. Drop the preinstalled SDKs we never use.
@@ -196,6 +200,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -292,6 +298,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -314,6 +322,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Enabling both protocol features must be a compile_error
@@ -329,6 +339,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # turul-mcp-derive carries doctests that are `rust,ignore` under the
