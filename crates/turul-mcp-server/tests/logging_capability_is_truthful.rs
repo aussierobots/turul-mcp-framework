@@ -37,16 +37,19 @@ struct Fixture {
 /// Builds the server the bug report described — one tool, `.logger()` never
 /// called — and completes the 2025-11-25 handshake against it.
 async fn handshake() -> (Fixture, serde_json::Value) {
-    let (listener, port) = common::bind().await;
+    let (listener, port) = common::bind_ephemeral();
 
     let server = McpServer::builder()
         .name("logging-truthfulness")
         .version("0.4.0")
         .tool_fn(echo)
+        .listener(listener)
         .build()
         .expect("build 2025-11-25 server");
 
-    common::serve(server, listener).await;
+    tokio::spawn(async move {
+        server.run().await.ok();
+    });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -103,7 +106,7 @@ async fn handshake() -> (Fixture, serde_json::Value) {
     )
 }
 
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[tokio::test]
 async fn a_server_with_no_logger_advertises_the_logging_capability() {
     let (_f, body) = handshake().await;
     assert!(
@@ -114,7 +117,7 @@ async fn a_server_with_no_logger_advertises_the_logging_capability() {
 
 /// The other half — without this, the assertion above is only a claim that the
 /// server repeats its own configuration back.
-#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+#[tokio::test]
 async fn and_honours_logging_set_level() {
     let (f, _) = handshake().await;
 
