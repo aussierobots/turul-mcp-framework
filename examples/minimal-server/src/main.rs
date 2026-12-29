@@ -12,7 +12,7 @@ async fn echo(#[param(description = "Text to echo back")] text: String) -> McpRe
     Ok(format!("Echo: {}", text))
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize basic logging
     tracing_subscriber::fmt()
@@ -30,7 +30,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let listener = std::net::TcpListener::bind(("127.0.0.1", port))?;
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], port).into()).await?;
     let addr = listener.local_addr()?;
     println!("MCP_LISTEN_ADDR={addr}");
 
@@ -41,12 +41,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("minimal-server") // Required: Server name
         .version(env!("CARGO_PKG_VERSION")) // Required: Server version
         .tool_fn(echo) // Use function name directly
-        .listener(listener)
         .build()?;
 
     println!("Minimal MCP server running at: http://{}/mcp", addr);
     println!("This server has ONE tool: echo");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }

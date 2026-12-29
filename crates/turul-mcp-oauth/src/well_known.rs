@@ -59,11 +59,7 @@ mod tests {
         // Create a dummy request
         let req = Request::builder()
             .uri("/.well-known/oauth-protected-resource")
-            .body(
-                Full::new(Bytes::new())
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(""))
             .unwrap();
 
         let resp = handler.handle(req).await;
@@ -98,11 +94,7 @@ mod tests {
         // Request to path-form endpoint
         let req = Request::builder()
             .uri("/.well-known/oauth-protected-resource/mcp")
-            .body(
-                Full::new(Bytes::new())
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(""))
             .unwrap();
 
         let resp = handler.handle(req).await;

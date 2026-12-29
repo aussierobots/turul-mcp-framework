@@ -16,7 +16,7 @@ async fn calculator_add(
     Ok(a + b)
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -30,9 +30,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .title("Calculator Add Function Server")
         .instructions("Add two numbers using function macro (Level 1 - Ultra Simple)")
         .tool_fn(calculator_add) // Perfect! Use the original function name
-        .bind_address("127.0.0.1:8648".parse()?)
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8648".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

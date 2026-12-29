@@ -209,11 +209,7 @@ mod tests {
         async fn handle(&self, _req: Request<RouteBody>) -> Response<RouteBody> {
             Response::builder()
                 .status(StatusCode::OK)
-                .body(
-                    Full::new(Bytes::from(self.body.clone()))
-                        .map_err(|never| match never {})
-                        .boxed_unsync(),
-                )
+                .body(route_body(self.body.clone()))
                 .unwrap()
         }
     }

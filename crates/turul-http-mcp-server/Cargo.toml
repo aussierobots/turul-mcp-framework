@@ -50,4 +50,7 @@ lazy_static.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt-tokio.workspace = true
+turul-http = { workspace = true, features = ["hyper"] }
 tokio = { workspace = true, features = ["test-util"] }

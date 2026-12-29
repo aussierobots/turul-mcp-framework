@@ -442,7 +442,7 @@ impl GenerateComplianceReportTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -472,7 +472,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(LogAuditEventTool::default())
         .tool(SearchAuditTrailTool::default())
         .tool(GenerateComplianceReportTool::default())
-        .bind_address("127.0.0.1:8009".parse()?)
         .build()?;
 
     println!("Audit trail server running at: http://127.0.0.1:8009/mcp");
@@ -488,6 +487,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  2. search_audit_trail(event_type='ACCESS', limit=10)");
     println!("  3. generate_compliance_report(report_type='SUMMARY')");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8009".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

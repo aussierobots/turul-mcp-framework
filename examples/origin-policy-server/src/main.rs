@@ -63,7 +63,7 @@ impl WhereAmITool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -95,7 +95,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .instructions("Demonstrates Origin-header validation (DNS-rebinding protection).")
         .tool(WhereAmITool::default())
         .origin_policy(policy)
-        .bind_address(format!("127.0.0.1:{}", args.port).parse()?)
         .build()?;
 
     tracing::info!("Origin policy: {label}");
@@ -111,6 +110,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("  # cross-origin browser page → 403 unless allowlisted");
     tracing::info!("  (same curl plus: -H 'Origin: https://evil.example')");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(format!("127.0.0.1:{}", args.port).parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

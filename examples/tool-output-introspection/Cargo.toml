@@ -6,6 +6,7 @@ publish = false
 
 # This example doesn't use schemars - demonstrates introspection only
 [dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 turul-mcp-server = { workspace = true }
 turul-mcp-derive = { workspace = true }
 turul-mcp-protocol = { workspace = true }

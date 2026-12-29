@@ -171,7 +171,7 @@ impl McpResource for LogFileResource {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -195,7 +195,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .resource(user_profile)
         .resource(log_file)
         // Note: .with_resources() no longer needed - automatically registered when resources are added
-        .bind_address("127.0.0.1:8007".parse()?)
         .build()?;
 
     println!("Resource server running at: http://127.0.0.1:8007/mcp");
@@ -260,6 +259,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Err(e) => println!("   Error: {}", e),
     }
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8007".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

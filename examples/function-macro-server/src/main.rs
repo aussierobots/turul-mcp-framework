@@ -76,7 +76,7 @@ async fn greet_person(
     Ok(format!("{}, {}!", greeting, name))
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -94,7 +94,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(RepeatStringToolImpl)
         .tool(BooleanLogicToolImpl)
         .tool(GreetPersonToolImpl)
-        .bind_address("127.0.0.1:8003".parse()?)
         .build()?;
 
     println!("🚀 Function Macro server running at: http://127.0.0.1:8003/mcp");
@@ -116,6 +115,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  ✨ Optional parameter support");
     println!("  ✨ Multiple parameter types (String, f64, i32, bool)");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8003".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

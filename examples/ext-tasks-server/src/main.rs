@@ -176,7 +176,7 @@ impl McpTool for DeployTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -196,13 +196,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_ext_tasks(Arc::new(InMemoryTaskStore::new()))
         .ext_task_tool(CrunchTool::new())
         .ext_task_tool(DeployTool::new())
-        .bind_address("127.0.0.1:8645".parse()?)
         .build()?;
 
     tracing::info!("Tasks-extension server at http://127.0.0.1:8645/mcp");
     tracing::info!("Walk the lifecycle with the paired client:");
     tracing::info!("  cargo run -p ext-tasks-server --bin ext-tasks-client");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8645".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

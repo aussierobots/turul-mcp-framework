@@ -34,7 +34,7 @@ impl CalculatorAddDeriveTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -47,9 +47,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .title("Calculator Add Derive Server")
         .instructions("Add two numbers using derive macro (Level 2)")
         .tool(CalculatorAddDeriveTool { a: 0.0, b: 0.0 })
-        .bind_address("127.0.0.1:8647".parse()?)
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8647".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

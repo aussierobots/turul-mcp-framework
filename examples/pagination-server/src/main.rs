@@ -734,7 +734,7 @@ fn calculate_relevance_score(name: &str, email: &str, department: &str, query: &
     score
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -761,7 +761,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     DB.set(db).expect("Database already initialized");
 
     // Dynamic port binding
-    let listener = std::net::TcpListener::bind(("127.0.0.1", args.port))?;
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], args.port).into()).await?;
     let port = listener.local_addr()?.port();
 
     let server = McpServer::builder()
@@ -772,7 +772,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(ListUsersTool::default())
         .tool(SearchUsersTool::default())
         .tool(RefreshDataTool::default())
-        .listener(listener)
         .build()?;
 
     info!(
@@ -786,15 +785,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("  search_users: Full-text search with relevance scoring and pagination");
     info!("  refresh_data: Dynamic database operations and statistics");
 
-    // Run server with graceful shutdown
-    match server.run().await {
-        Ok(_) => {
-            info!("Server shutdown completed");
-            Ok(())
-        }
-        Err(e) => {
-            error!("Server error: {}", e);
-            Err(Box::new(e))
-        }
-    }
+    let mut running = server.serve(listener).await?;
+    let failed = running.failed().await;
+    error!("Server error: {}", failed);
+    Err(failed.into())
 }

@@ -112,7 +112,7 @@ impl WhoAmITool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> McpResult<()> {
     let args = Args::parse();
 
@@ -172,8 +172,7 @@ async fn main() -> McpResult<()> {
         )
         // OAuth middleware validates Bearer tokens before session creation
         .middleware(auth_middleware)
-        .tool(WhoAmITool::default())
-        .bind_address(bind_address);
+        .tool(WhoAmITool::default());
 
     // Register all RFC 9728 metadata routes (root form + path form)
     for (path, handler) in routes {
@@ -194,5 +193,8 @@ async fn main() -> McpResult<()> {
         args.port
     );
 
-    server.run().await
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(bind_address).await?)
+        .await?;
+    Err(McpError::IoError(running.failed().await))
 }

@@ -4,7 +4,7 @@ use turul_mcp_server::{McpServer, ToolBuilder};
 
 /// Level 3: Builder Pattern (Runtime Flexibility)
 /// Construct tools at runtime using builder pattern - great for dynamic/configurable tools
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -40,9 +40,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .title("Calculator Add Builder Server")
         .instructions("Add two numbers using builder pattern (Level 3 - Runtime Flexibility)")
         .tool(add_tool)
-        .bind_address("127.0.0.1:8649".parse()?)
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8649".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

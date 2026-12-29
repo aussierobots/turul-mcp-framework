@@ -111,7 +111,7 @@ impl McpMiddleware for RateLimitMiddleware {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> McpResult<()> {
     let args = Args::parse();
 
@@ -140,11 +140,13 @@ async fn main() -> McpResult<()> {
         )
         // Register rate limiting middleware (5 requests per client identity)
         .middleware(Arc::new(RateLimitMiddleware::new(5, 60)))
-        .bind_address(bind_address)
         .build()?;
 
     tracing::info!("Server listening on http://localhost:{}/mcp", args.port);
     tracing::info!("Try sending multiple requests to see rate limiting in action");
 
-    server.run().await
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(bind_address).await?)
+        .await?;
+    Err(McpError::IoError(running.failed().await))
 }

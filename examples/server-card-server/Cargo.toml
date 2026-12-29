@@ -6,6 +6,7 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 turul-mcp-server = { workspace = true, features = ["ext-server-card"] }
 turul-mcp-derive.workspace = true
 turul-mcp-ext-server-card.workspace = true

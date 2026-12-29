@@ -18,7 +18,7 @@ async fn forecast(city: String) -> McpResult<String> {
     Ok(format!("Sunny in {city}"))
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -40,10 +40,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .title("Server Card Example")
         .tool_fn(forecast)
         .with_server_card(card)
-        .bind_address("127.0.0.1:8665".parse()?)
         .build()?;
 
     tracing::info!("MCP at http://127.0.0.1:8665/mcp, card at /mcp/server-card");
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8665".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

@@ -1852,7 +1852,7 @@ impl McpResource for StaticBinaryResource {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -1924,7 +1924,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .prompt(PromptWithEmbeddedResource)
         .resource(StaticTextResource)
         .resource(StaticBinaryResource)
-        .bind_address(bind_address)
         .build()?;
 
     println!("Conformance fixture server running at: http://{bind_address}/mcp");
@@ -1935,6 +1934,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("            test_prompt_with_image, test_prompt_with_embedded_resource");
     println!("  resources: test://static-text, test://static-binary");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(bind_address).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

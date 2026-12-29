@@ -177,7 +177,7 @@ impl AnalyzeDataTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tracing
     tracing_subscriber::fmt()
@@ -207,5 +207,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("✅ Demonstrates arrays of objects (detailed item schemas)");
     tracing::info!("✅ Demonstrates optional fields (skip_serializing_if pattern)");
 
-    Ok(server.run().await?)
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 8000).into()).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }

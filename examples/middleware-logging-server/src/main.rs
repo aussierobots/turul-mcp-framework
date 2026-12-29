@@ -68,7 +68,7 @@ impl McpMiddleware for TimingMiddleware {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> McpResult<()> {
     let args = Args::parse();
 
@@ -94,7 +94,6 @@ async fn main() -> McpResult<()> {
         .instructions("Demonstrates request timing and tracing middleware. Every request is logged with timing info.")
         // Register timing middleware - this is the key demonstration
         .middleware(Arc::new(TimingMiddleware))
-        .bind_address(bind_address)
         .build()?;
 
     tracing::info!("Server listening on http://localhost:{}/mcp", args.port);
@@ -103,5 +102,8 @@ async fn main() -> McpResult<()> {
         args.port
     );
 
-    server.run().await
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(bind_address).await?)
+        .await?;
+    Err(McpError::IoError(running.failed().await))
 }
