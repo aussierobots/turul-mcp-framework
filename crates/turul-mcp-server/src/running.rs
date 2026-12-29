@@ -74,8 +74,8 @@ impl McpServer {
     }
 }
 
-/// A tool may take longer than turul-http's 30 s to its first byte, and a listen stream holds a
-/// connection, so neither has a limit here. An idle connection is kept longer than the 90 s for
+/// A tool may run for any time before its first byte, and a listen stream holds a connection,
+/// so neither has a limit here. An idle connection is kept longer than the 90 s for
 /// which our client keeps one.
 fn http_config() -> Config {
     Config {

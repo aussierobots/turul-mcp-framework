@@ -225,8 +225,7 @@ Custom routes keep every rule of ADR-021: an exact, case-sensitive path, the MCP
 path first, the first registration wins, invalid paths are refused, the handler
 receives the body as a stream, and Lambda uses the same registry.
 
-`serve` sets turul-http's `Config`. The builder's `http_config` replaces all of it, so
-one that starts from turul-http's default has its 30 s `request_timeout` too:
+`serve` sets turul-http's `Config`. The builder's `http_config` replaces all of it:
 
 | Setting | Value | Today |
 |---|---|---|
@@ -418,3 +417,5 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   the server takes its listener as given.
   Task creation runs where it is awaited and is spawned only if its request is
   dropped.
+- **2026-12-30**: turul-http leaves `request_timeout` off by default. `serve` already set none;
+  a builder's `http_config` that starts from turul-http's default now has none too.
