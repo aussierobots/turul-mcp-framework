@@ -31,6 +31,25 @@ impl WorkerTool {
     }
 }
 
+/// Emits several progress notifications, each written to the response on its own.
+#[derive(McpTool, Clone, Default)]
+#[tool(name = "chatty", description = "Works with much progress", output = String)]
+struct ChattyTool {}
+
+impl ChattyTool {
+    async fn execute(&self, session: Option<SessionContext>) -> McpResult<String> {
+        if let Some(session) = session {
+            for step in 1..=8 {
+                session
+                    .notify_request_progress(f64::from(step), Some(8.0))
+                    .await;
+                tokio::task::yield_now().await;
+            }
+        }
+        Ok("done".to_string())
+    }
+}
+
 async fn start_server() -> String {
     let (listener, port) = common::bind_ephemeral();
 
@@ -38,6 +57,7 @@ async fn start_server() -> String {
         .name("progress-2026-test")
         .version("0.4.0")
         .tool(WorkerTool::default())
+        .tool(ChattyTool::default())
         .listener(listener)
         .build()
         .expect("build 2026 server");
@@ -337,4 +357,45 @@ async fn combined_accept_uses_json_without_a_token_and_sse_with_one() {
             "progressToken={token:?} must be answered with {expected}, got {got:?}"
         );
     }
+}
+
+/// A streamed reply is several small writes. Unless the server sets `TCP_NODELAY`, a later one
+/// waits for the client's delayed acknowledgement of an earlier one, 40 ms on Linux.
+#[tokio::test]
+async fn streamed_replies_do_not_wait_for_delayed_acknowledgements() {
+    const CALLS: u32 = 100;
+    let url = start_server().await;
+    let client = reqwest::Client::new();
+    let body = serde_json::json!({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": { "name": "chatty", "arguments": {}, "_meta": {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { "name": "test-client", "version": "1.0.0" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+            "progressToken": "p"
+        } }
+    });
+    let started = std::time::Instant::now();
+    for _ in 0..CALLS {
+        let reply = client
+            .post(&url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "tools/call")
+            .header("Mcp-Name", "chatty")
+            .json(&body)
+            .send()
+            .await
+            .expect("chatty POST")
+            .text()
+            .await
+            .expect("chatty reply");
+        assert_eq!(
+            reply.matches("notifications/progress").count(),
+            8,
+            "{reply}"
+        );
+    }
+    let each = started.elapsed() / CALLS;
+    assert!(each < Duration::from_millis(20), "{each:?} for each call");
 }
