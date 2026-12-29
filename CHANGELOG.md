@@ -18,6 +18,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `shutdown()`; an application with its own HTTP server calls `start()` and hosts
   its `handler()`. Custom routes take and return `RouteBody` (`turul_http::Body`);
   `route_body` builds one.
+- **`McpClientBuilder::build()` returns `McpClientResult<McpClient>`.** What it
+  panicked on (no transport or URL, a rejected URL, OAuth credentials on a
+  transport that cannot use them) is now an error. Add `?`.
+- **reqwest is the client feature `reqwest`**, on by default. A build with
+  `default-features = false` adds `"reqwest"`, on wasm32 too, or passes its own
+  client to `McpClientBuilder::http_client`. `HttpTransport::{new, with_config,
+  with_client}`, `TransportFactory`, `SseTransport` and
+  `McpClientError::Connection` need the feature.
 - **A Lambda server runs inside a `turul-rt` runtime** (2026-07-28). Use
   `#[turul_rt::main(backend = "tokio")]`; `handler()` returns an error outside one.
   The body of a streamed response is `LambdaStreamingBody`, whose error is
@@ -34,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The client runs on a `turul_http::HttpClient`** given to
+  `McpClientBuilder::http_client` (or `HttpTransport::with_http_client`), on either
+  `turul-rt` backend or wasm32. The application builds it, and with it the TLS
+  roots and crypto provider. A redirect is returned as an error and proxy variables
+  are not used; HTTP/2, proxies and redirects stay with reqwest.
 - **Workload classes** (2026-07-28). Discovery, the lists, and reading, updating
   and cancelling a task are `turul_rt` `Control` work; tools and everything else
   are `User`. `McpServerBuilder::{tool_class, default_tool_class}` make a tool

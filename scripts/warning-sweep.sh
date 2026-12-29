@@ -29,8 +29,8 @@ case "${1:-}" in
       "-p turul-mcp-builders --no-default-features --features protocol-2025-11-25"
       "-p turul-http-mcp-server --no-default-features --features sse,protocol-2025-11-25"
       "-p turul-mcp-aws-lambda --no-default-features --features cors,sse,protocol-2025-11-25"
-      "-p turul-mcp-client --no-default-features --features http,sse,client-2025-11-25-only"
-      "-p turul-mcp-client --no-default-features --features http,sse,client-2026-07-28-only"
+      "-p turul-mcp-client --no-default-features --features http,sse,client-2025-11-25-only,reqwest"
+      "-p turul-mcp-client --no-default-features --features http,sse,client-2026-07-28-only,reqwest"
       "-p turul-mcp-framework-integration-tests"
     ) ;;
   *) echo "usage: $0 default|opt-in-2025" >&2; exit 2 ;;

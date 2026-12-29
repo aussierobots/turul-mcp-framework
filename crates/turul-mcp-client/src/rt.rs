@@ -57,6 +57,7 @@ mod native {
         }
 
         /// Follows the caller.
+        #[cfg(feature = "reqwest")]
         pub(crate) fn ambient() -> Self {
             Self::Ambient
         }
@@ -133,6 +134,7 @@ mod wasm {
             Self
         }
 
+        #[cfg(feature = "reqwest")]
         pub(crate) fn ambient() -> Self {
             Self
         }

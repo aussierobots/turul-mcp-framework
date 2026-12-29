@@ -1,6 +1,8 @@
 //! Main MCP client implementation
 
 use crate::rt::Rt;
+use crate::transport::exchange::{SharedClient, shared};
+use crate::transport::http::HttpTransport;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -2588,6 +2590,7 @@ pub struct McpClientBuilder {
     url: Option<String>,
     config: Option<ClientConfig>,
     notification_callback: Option<NotificationCallback>,
+    http_client: Option<SharedClient>,
     #[cfg(feature = "oauth-client-credentials")]
     oauth_client_credentials: Option<crate::oauth_client_credentials::ClientCredentials>,
 }
@@ -2600,6 +2603,7 @@ impl McpClientBuilder {
             url: None,
             config: None,
             notification_callback: None,
+            http_client: None,
             #[cfg(feature = "oauth-client-credentials")]
             oauth_client_credentials: None,
         }
@@ -2618,6 +2622,19 @@ impl McpClientBuilder {
         credentials: crate::oauth_client_credentials::ClientCredentials,
     ) -> Self {
         self.oauth_client_credentials = Some(credentials);
+        self
+    }
+
+    /// Sends with `client`, turul-http's trait, on either backend or wasm32, rather than
+    /// with reqwest. The application builds the client, and with it the connector, TLS
+    /// roots and limits. It applies to the transport `build()` makes from
+    /// [`with_url`](Self::with_url) over Streamable HTTP; a redirect is returned as an
+    /// error, and proxy variables are not used.
+    ///
+    /// Off wasm32, `build()` must then run inside a turul-rt runtime, which the client's
+    /// tasks and timers use.
+    pub fn http_client(mut self, client: Arc<dyn turul_http::HttpClient>) -> Self {
+        self.http_client = Some(shared(client));
         self
     }
 
@@ -2675,12 +2692,13 @@ impl McpClientBuilder {
     /// If `with_url()` was used, the transport is constructed here with `ConnectionConfig` applied.
     /// If `with_transport()` was used, the provided transport is used as-is.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if neither `with_transport()` nor `with_url()` was called, and, with
-    /// the `oauth-client-credentials` feature, if credentials were attached but the
-    /// transport is not one `build()` creates over Streamable HTTP.
-    pub fn build(self) -> McpClient {
+    /// Returns [`McpClientError::Config`] when neither `with_transport()` nor `with_url()`
+    /// was called, when [`http_client`](Self::http_client) or OAuth credentials were given
+    /// for a transport that cannot use them, and when there is no HTTP client to send with.
+    /// Returns the transport's error when it cannot be constructed.
+    pub fn build(self) -> McpClientResult<McpClient> {
         let config = self.config.unwrap_or_default();
         #[cfg(feature = "oauth-client-credentials")]
         let oauth = self.oauth_client_credentials;
@@ -2692,53 +2710,87 @@ impl McpClientBuilder {
                     Ok(crate::transport::TransportType::Http)
                 )
             });
-            assert!(
-                http,
-                "with_oauth_client_credentials needs with_url() over Streamable HTTP; \
-                 for a caller-built transport use HttpTransport::with_oauth_client_credentials"
-            );
+            if !http {
+                return Err(McpClientError::config(
+                    "with_oauth_client_credentials needs with_url() over Streamable HTTP; \
+                     for a caller-built transport use HttpTransport::with_oauth_client_credentials",
+                ));
+            }
         }
-        let transport = if let Some(transport) = self.transport {
-            transport
-        } else if let Some(ref url) = self.url {
-            // Detect transport type from URL, then construct with config applied
-            let transport_type = crate::transport::detect_transport_type(url)
-                .expect("URL was validated in with_url() but detection failed");
-            match transport_type {
+        let transport = match (self.transport, self.url) {
+            (Some(_), _) if self.http_client.is_some() => {
+                return Err(McpClientError::config(
+                    "http_client applies to the transport build() makes from with_url(); \
+                     give it to HttpTransport::with_http_client for one of your own",
+                ));
+            }
+            (Some(transport), _) => transport,
+            (None, None) => {
+                return Err(McpClientError::config(
+                    "set a transport with with_url() or with_transport()",
+                ));
+            }
+            (None, Some(url)) => match crate::transport::detect_transport_type(&url)? {
                 crate::transport::TransportType::Http => {
-                    let http =
-                        crate::transport::http::HttpTransport::with_config(url, &config.connection)
-                            .expect(
-                                "URL was validated in with_url() but transport construction failed",
-                            );
+                    let http = match self.http_client {
+                        Some(client) => HttpTransport::turul(&url, client, &config.connection)?,
+                        None => default_transport(&url, &config)?,
+                    };
                     #[cfg(feature = "oauth-client-credentials")]
                     let http = match oauth {
-                        Some(credentials) => http
-                            .with_oauth_client_credentials(credentials)
-                            .expect("the OAuth HTTP client uses only default settings"),
+                        Some(credentials) => http.with_oauth_client_credentials(credentials)?,
                         None => http,
                     };
                     Box::new(http) as crate::transport::BoxedTransport
                 }
-                #[cfg(target_arch = "wasm32")]
-                crate::transport::TransportType::Sse => {
-                    panic!("the SSE transport is not available on wasm32; use HTTP")
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                crate::transport::TransportType::Sse => {
-                    // SSE is a legacy transport — ConnectionConfig not wired (no with_config)
-                    Box::new(
-                        #[allow(deprecated)] // ≤2024-11-05 fallback (SEP-2596)
-                        crate::transport::sse::SseTransport::new(url)
-                            .expect("URL was validated in with_url() but SSE construction failed"),
-                    )
-                }
-            }
-        } else {
-            panic!("Transport must be set via with_transport() or with_url() before building");
+                crate::transport::TransportType::Sse => sse_transport(&url, self.http_client)?,
+            },
         };
 
-        McpClient::new_with_callback(transport, config, self.notification_callback)
+        Ok(McpClient::new_with_callback(
+            transport,
+            config,
+            self.notification_callback,
+        ))
+    }
+}
+
+/// The transport `build()` makes when no HTTP client was given.
+#[cfg(feature = "reqwest")]
+fn default_transport(url: &str, config: &ClientConfig) -> McpClientResult<HttpTransport> {
+    HttpTransport::with_config(url, &config.connection)
+}
+
+#[cfg(not(feature = "reqwest"))]
+fn default_transport(_url: &str, _config: &ClientConfig) -> McpClientResult<HttpTransport> {
+    Err(McpClientError::config(
+        "no HTTP client: enable the `reqwest` feature or pass one to http_client()",
+    ))
+}
+
+/// The 2024-11-05 SSE transport, which is reqwest's.
+fn sse_transport(
+    url: &str,
+    http_client: Option<SharedClient>,
+) -> McpClientResult<crate::transport::BoxedTransport> {
+    if http_client.is_some() {
+        return Err(McpClientError::config(
+            "the 2024-11-05 SSE transport uses reqwest, not http_client",
+        ));
+    }
+    #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
+    {
+        // ConnectionConfig is not wired into the deprecated transport.
+        #[allow(deprecated)] // ≤2024-11-05 fallback (SEP-2596)
+        let transport = crate::transport::sse::SseTransport::new(url)?;
+        Ok(Box::new(transport))
+    }
+    #[cfg(not(all(feature = "reqwest", not(target_arch = "wasm32"))))]
+    {
+        let _ = url;
+        Err(McpClientError::config(
+            "the 2024-11-05 SSE transport needs the `reqwest` feature and is not on wasm32",
+        ))
     }
 }
 
@@ -2826,7 +2878,8 @@ mod tests {
         let transport = HttpTransport::new("http://localhost:8080/mcp").unwrap();
         let client = McpClientBuilder::new()
             .with_transport(Box::new(transport))
-            .build();
+            .build()
+            .unwrap();
 
         // Basic smoke test
         assert!(!client.is_ready().await);
@@ -3014,7 +3067,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         // connect() wires up StreamHandler + consumer task + runs initialization
         client.connect().await.unwrap();
@@ -3087,7 +3141,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3146,7 +3201,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
         client.connect().await.unwrap();
 
         client.disconnect().await.unwrap();
@@ -3182,7 +3238,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
         client.connect().await.unwrap();
 
         drop(client);
@@ -3200,7 +3257,8 @@ mod tests {
         let client = McpClientBuilder::new()
             .with_url("http://localhost:9999/sse")
             .unwrap()
-            .build();
+            .build()
+            .unwrap();
         let status = client.connection_status().await;
         assert_eq!(
             status.transport_type,
@@ -3214,7 +3272,8 @@ mod tests {
         let client = McpClientBuilder::new()
             .with_url("http://localhost:9999/mcp")
             .unwrap()
-            .build();
+            .build()
+            .unwrap();
         let status = client.connection_status().await;
         assert_eq!(
             status.transport_type,
@@ -3838,7 +3897,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3878,7 +3938,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3914,7 +3975,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3956,7 +4018,8 @@ mod tests {
             .on_notification(move |method, _params| {
                 received_methods_clone.lock().push(method.to_string());
             })
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 

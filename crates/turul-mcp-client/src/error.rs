@@ -30,6 +30,7 @@ pub enum McpClientError {
     Config(String),
 
     /// Network/connection errors
+    #[cfg(feature = "reqwest")]
     #[error("Connection error: {0}")]
     Connection(#[from] reqwest::Error),
 
@@ -248,6 +249,7 @@ impl McpClientError {
         match self {
             Self::Transport(TransportError::ConnectionFailed(_)) => true,
             Self::Transport(TransportError::Closed) => true,
+            #[cfg(feature = "reqwest")]
             Self::Connection(_) => true,
             Self::Timeout => true,
             Self::ServerError { code, .. } => {

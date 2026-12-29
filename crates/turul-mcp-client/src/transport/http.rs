@@ -7,16 +7,22 @@ use futures::Stream;
 use http::StatusCode;
 use http::header::{AUTHORIZATION, HeaderName, HeaderValue};
 use http::{HeaderMap, Method};
+#[cfg(feature = "reqwest")]
 use reqwest::Client;
 use serde_json::{Deserializer, Value};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
+use turul_http::HttpClient;
 use url::Url;
 
-use super::exchange::{Call, Exchange, Reply, Reqwest};
+#[cfg(feature = "reqwest")]
+use super::exchange::Reqwest;
+use super::exchange::{Call, Exchange, REQUEST_TIMEOUT, Reply, SharedClient, Turul, shared};
+use crate::config::ConnectionConfig;
 use crate::error::{McpClientResult, TransportError};
 use crate::transport::{
     ConnectionInfo, EventReceiver, ServerEvent, Transport, TransportCapabilities,
@@ -25,10 +31,6 @@ use crate::transport::{
 
 /// Accept header for MCP POST requests; the spec requires both media types.
 const MCP_POST_ACCEPT: &str = "application/json, text/event-stream";
-
-/// Bounds a whole request, and the head of a reply that streams. Native clients set it
-/// on the reqwest client; fetch has no such setting, so on wasm32 it is set per request.
-pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// HTTP transport for the MCP client (Streamable HTTP).
 #[derive(Debug)]
@@ -78,17 +80,9 @@ impl HttpTransport {
     ///
     /// Returns [`TransportError::ConnectionFailed`] if the URL does not parse or its scheme is not
     /// `http`/`https`, and [`TransportError::Http`] if the HTTP client cannot be built.
+    #[cfg(feature = "reqwest")]
     pub fn new(endpoint: &str) -> McpClientResult<Self> {
-        let url = Url::parse(endpoint)
-            .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
-
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(TransportError::ConnectionFailed(format!(
-                "Invalid scheme for HTTP transport: {}",
-                url.scheme()
-            ))
-            .into());
-        }
+        let url = endpoint_url(endpoint)?;
 
         #[cfg(not(target_arch = "wasm32"))]
         let builder = Client::builder()
@@ -108,6 +102,55 @@ impl HttpTransport {
             .map_err(|e| TransportError::Http(format!("Failed to create HTTP client: {}", e)))?;
 
         Ok(Self::over(url, Arc::new(Reqwest(client))))
+    }
+
+    /// Creates a transport that sends with `client`, turul-http's trait, on either backend
+    /// or wasm32. The application builds the client, and with it the connector, TLS roots
+    /// and limits. A redirect is returned as an error, and proxy variables are not used.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL does not parse, is not `http`/`https` or carries
+    /// credentials, and, off wasm32, if no turul-rt runtime is current.
+    pub fn with_http_client(endpoint: &str, client: Arc<dyn HttpClient>) -> McpClientResult<Self> {
+        Self::turul(endpoint, shared(client), &ConnectionConfig::default())
+    }
+
+    /// [`Self::with_http_client`] with the headers and user agent of `config`.
+    pub(crate) fn turul(
+        endpoint: &str,
+        client: SharedClient,
+        config: &ConnectionConfig,
+    ) -> McpClientResult<Self> {
+        let url = endpoint_url(endpoint)?;
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(crate::error::McpClientError::config(
+                "credentials in the URL are not sent by http_client; set an Authorization header",
+            ));
+        }
+        let rt = crate::rt::Rt::current();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if matches!(rt, crate::rt::Rt::Ambient) {
+                return Err(crate::error::McpClientError::config(
+                    "http_client needs a turul-rt runtime: build the client inside one",
+                ));
+            }
+            warn_about_proxies();
+        }
+        let mut defaults = HeaderMap::new();
+        let agent = config.user_agent.as_deref().unwrap_or("mcp-client/0.1.0");
+        put(&mut defaults, "user-agent", agent);
+        for (name, value) in config.headers.iter().flatten() {
+            put(&mut defaults, name, value);
+        }
+        let exchange = Turul {
+            client,
+            rt,
+            defaults,
+            timeout: REQUEST_TIMEOUT,
+        };
+        Ok(Self::over(url, Arc::new(exchange)))
     }
 
     fn over(endpoint: Url, exchange: Arc<dyn Exchange>) -> Self {
@@ -133,20 +176,12 @@ impl HttpTransport {
     ///
     /// Returns [`TransportError::ConnectionFailed`] if the URL does not parse or its scheme is not
     /// `http`/`https`, and [`TransportError::Http`] if the HTTP client cannot be built.
+    #[cfg(feature = "reqwest")]
     pub fn with_config(
         endpoint: &str,
         config: &crate::config::ConnectionConfig,
     ) -> McpClientResult<Self> {
-        let url = Url::parse(endpoint)
-            .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
-
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(TransportError::ConnectionFailed(format!(
-                "Invalid scheme for HTTP transport: {}",
-                url.scheme()
-            ))
-            .into());
-        }
+        let url = endpoint_url(endpoint)?;
 
         #[cfg(target_arch = "wasm32")]
         if !config.follow_redirects {
@@ -212,6 +247,7 @@ impl HttpTransport {
     /// # Errors
     ///
     /// Returns [`TransportError::ConnectionFailed`] if the URL does not parse.
+    #[cfg(feature = "reqwest")]
     pub fn with_client(endpoint: &str, client: Client) -> McpClientResult<Self> {
         let url = Url::parse(endpoint)
             .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
@@ -1489,6 +1525,36 @@ impl Transport for HttpTransport {
     }
 }
 
+/// The endpoint as a URL, which must be `http` or `https`.
+fn endpoint_url(endpoint: &str) -> McpClientResult<Url> {
+    let url = Url::parse(endpoint)
+        .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(TransportError::ConnectionFailed(format!(
+            "Invalid scheme for HTTP transport: {}",
+            url.scheme()
+        ))
+        .into());
+    }
+    Ok(url)
+}
+
+/// Says that the proxy variables which are set are not used.
+#[cfg(not(target_arch = "wasm32"))]
+fn warn_about_proxies() {
+    let set: Vec<_> = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+        .into_iter()
+        .filter(|name| {
+            [name.to_string(), name.to_lowercase()]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+        })
+        .collect();
+    if !set.is_empty() {
+        warn!("{} set: http_client does not use a proxy", set.join(", "));
+    }
+}
+
 /// The header `name` with `value`, as HTTP allows them.
 fn header(name: &str, value: &str) -> McpClientResult<(HeaderName, HeaderValue)> {
     match (
@@ -1517,7 +1583,6 @@ fn bearer(call: &mut Call, token: &str) -> McpClientResult<()> {
 }
 
 /// Puts a header in `headers`, leaving out one HTTP does not allow.
-#[cfg(not(target_arch = "wasm32"))]
 fn put(headers: &mut HeaderMap, name: &str, value: &str) {
     match header(name, value) {
         Ok((name, value)) => {
@@ -1574,7 +1639,7 @@ async fn parse_sse_lines<R: tokio::io::AsyncBufRead + Unpin>(
 
 use parking_lot;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "reqwest"))]
 mod tests {
     use super::*;
 
@@ -1583,6 +1648,55 @@ mod tests {
         let transport = HttpTransport::new("http://localhost:8080/mcp").unwrap();
         assert_eq!(transport.transport_type(), TransportType::Http);
         assert!(!transport.is_connected());
+    }
+
+    /// The configured timeout bounds a listen stream's head, not its body.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
+    async fn a_listen_stream_outlives_the_timeout() {
+        use std::time::Duration;
+        use turul_http::Body;
+        use turul_http::http::{Request, Response};
+        use turul_http::hyper::{Client, Server};
+        use turul_rt::net::{Net, TcpListener};
+
+        let listener = TcpListener::bind(([127, 0, 0, 1], 0).into()).await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = Server::builder()
+            .listener(listener)
+            .handler(|_request: Request<Body>, _context| async {
+                let (sender, body) = Body::channel(2, 64);
+                turul_rt::RuntimeHandle::current().spawn(async move {
+                    let runtime = turul_rt::RuntimeHandle::current();
+                    sender.send("data: 1\n\n".into()).await.ok();
+                    runtime
+                        .sleep_until(runtime.now() + Duration::from_millis(600))
+                        .await;
+                    sender.send("data: 2\n\n".into()).await.ok();
+                });
+                Response::new(body)
+            })
+            .build()
+            .unwrap();
+
+        let connector = turul_http::TcpConnector::new(Net::current().unwrap());
+        let exchange = Turul {
+            client: Arc::new(Client::builder().connector(connector).build().unwrap()),
+            rt: crate::rt::Rt::current(),
+            defaults: HeaderMap::new(),
+            timeout: Duration::from_millis(300),
+        };
+        let transport = HttpTransport::over(url.parse().unwrap(), Arc::new(exchange));
+        transport.connect().await.unwrap();
+        let mut events = transport
+            .send_request_streaming(
+                serde_json::json!({ "method": "subscriptions/listen", "params": {} }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(events.recv().await, Some(serde_json::json!(1)));
+        assert_eq!(events.recv().await, Some(serde_json::json!(2)));
+        server.shutdown(Duration::ZERO).await;
     }
 
     /// tasks.md §Streamable HTTP: Routing Headers: `tasks/get`, `tasks/update`

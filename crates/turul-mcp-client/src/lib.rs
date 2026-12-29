@@ -27,7 +27,7 @@
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     let client = McpClientBuilder::new()
 //!         .with_transport(Box::new(HttpTransport::new("http://127.0.0.1:8000/mcp")?))
-//!         .build();
+//!         .build()?;
 //!     client.connect().await?;
 //!
 //!     let tools = client.list_tools().await?;
@@ -51,6 +51,7 @@
 //! | Feature | Default | Enables |
 //! |---|---|---|
 //! | `http` | yes | HTTP transport |
+//! | `reqwest` | yes | Sends over reqwest; without it, pass [`McpClientBuilder::http_client`] a client |
 //! | `sse` | yes | Server-sent event streams |
 //! | `client-bilingual` | yes | Both specs, negotiated at connect |
 //! | `client-2026-07-28-only` | no | Only MCP 2026-07-28; use with `--no-default-features` |
@@ -109,7 +110,7 @@ compile_error!(
 ))]
 compile_error!(
     "turul-mcp-client: on wasm32 only the 2026-07-28 lane is supported. Use \
-     `default-features = false, features = [\"http\", \"client-2026-07-28-only\"]`."
+     `default-features = false, features = [\"http\", \"client-2026-07-28-only\", \"reqwest\"]`."
 );
 
 #[cfg(all(target_arch = "wasm32", feature = "oauth-client-credentials"))]

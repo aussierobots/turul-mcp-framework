@@ -6,13 +6,13 @@ use url::Url;
 
 use crate::error::{McpClientResult, TransportError};
 
-mod exchange;
+pub(crate) mod exchange;
 pub mod http;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 pub mod sse;
 
 pub use http::HttpTransport;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 #[allow(deprecated)] // re-exported for unmigrated ≤2024-11-05 servers (SEP-2596)
 pub use sse::SseTransport;
 
@@ -327,9 +327,11 @@ pub fn detect_transport_type(url_str: &str) -> McpClientResult<TransportType> {
     }
 }
 
-/// Factory for creating transport instances.
+/// Factory for creating transport instances, over reqwest.
+#[cfg(feature = "reqwest")]
 pub struct TransportFactory;
 
+#[cfg(feature = "reqwest")]
 impl TransportFactory {
     /// Creates a transport from a URL string, choosing the type with [`detect_transport_type`].
     ///
@@ -378,7 +380,7 @@ impl TransportFactory {
 }
 
 /// The error for an SSE transport on wasm32, where `SseTransport` is not compiled.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "reqwest", target_arch = "wasm32"))]
 fn sse_unsupported() -> crate::error::McpClientError {
     TransportError::ConnectionFailed(
         "the SSE transport is not available on wasm32; use HTTP".to_string(),

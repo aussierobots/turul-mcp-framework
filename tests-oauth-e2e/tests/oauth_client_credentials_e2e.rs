@@ -193,7 +193,8 @@ async fn list_tools_through_the_full_flow_on_a_real_resource_server() {
         .with_url(&resource)
         .unwrap()
         .with_oauth_client_credentials(ClientCredentials::client_secret(&issuer, CLIENT_ID, SECRET))
-        .build();
+        .build()
+        .unwrap();
     client
         .connect()
         .await

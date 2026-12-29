@@ -261,6 +261,11 @@ McpClientBuilder::http_client(Arc<dyn turul_http::HttpClient>)
   the response head, so the client adds the rest.
 - With turul-http a redirect is returned as an error, and proxy variables that are
   set produce a warning that they are not used.
+- `ConnectionConfig`'s headers and user agent go with every request on both,
+  behind the headers the transport sets. A URL that carries credentials is refused
+  with `http_client`, which would not send them.
+- On wasm32 the given client is not `Send`; the transport holds it in a
+  `SendWrapper`, so that `McpClient` stays `Send` for the targets' one thread.
 
 ### 8. Public API
 
@@ -273,6 +278,7 @@ McpClientBuilder::http_client(Arc<dyn turul_http::HttpClient>)
 | `HttpMcpServer`, `HttpMcpServerBuilder`, `PreboundListener` | compiled on 2025-11-25 only |
 | `ToolRegistry::start_polling`, which returns a tokio handle | started by `start()` |
 | `SessionContext::should_log_sync`, which blocks a worker thread | removed; `should_log().await` |
+| `McpClientBuilder::build() -> McpClient`, which panics on a bad setup | `McpClientResult<McpClient>` |
 | `Transport::send_request_streaming`, `EventReceiver` | a boxed `Stream` of messages |
 | `McpClient::stream_handler`, `StreamHandler::{set_receiver, set_response_sender}` | private |
 | `McpClientError::Connection(reqwest::Error)` | an error of ours that keeps the cause as its source |
@@ -388,3 +394,6 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   task write the store does not take is made again within the 5 s.
 - **2026-12-29**: Classes as built. A `tools/call` takes its tool's class for the
   execution only, and the `subscriptions/listen` acknowledgement is not moved.
+- **2026-12-29**: Client transport as built: `http_client`, the `reqwest` feature
+  and a fallible `build()`. Configured headers and URL credentials are decided for
+  the turul-http exchange.
