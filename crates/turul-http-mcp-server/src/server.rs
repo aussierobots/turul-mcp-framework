@@ -3,8 +3,11 @@
 //! Provides the MCP HTTP transport with pluggable session storage backends
 //! and SSE resumability.
 
+#[cfg(feature = "protocol-2025-11-25")]
 use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
+use http_body_util::BodyExt;
+#[cfg(feature = "protocol-2025-11-25")]
+use http_body_util::Full;
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response};
@@ -12,15 +15,18 @@ use hyper_util::rt::TokioIo;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::net::TcpListener;
-use tracing::{debug, error, info, warn};
+use tracing::{debug, error, info};
 
 use turul_mcp_protocol::McpError;
 use turul_mcp_session_storage::InMemorySessionStorage;
 use turul_rpc::{JsonRpcDispatcher, JsonRpcHandler};
 
+#[cfg(feature = "protocol-2025-11-25")]
 use crate::protocol::McpProtocolVersion;
 use crate::streamable_http::StreamableHttpHandler;
-use crate::{CorsLayer, Result, SessionMcpHandler, StreamConfig, StreamManager};
+#[cfg(feature = "protocol-2025-11-25")]
+use crate::{CorsLayer, SessionMcpHandler};
+use crate::{Result, StreamConfig, StreamManager};
 
 /// Configuration for the HTTP MCP server.
 #[derive(Debug, Clone)]
@@ -372,11 +378,14 @@ impl HttpMcpServerBuilder {
             config: self.config,
             dispatcher,
             session_storage,
+            #[cfg(feature = "protocol-2025-11-25")]
             stream_config: self.stream_config,
             stream_manager,
             streamable_handler,
             route_registry: self.route_registry,
+            #[cfg(feature = "protocol-2025-11-25")]
             tool_fingerprint: self.tool_fingerprint,
+            #[cfg(feature = "protocol-2025-11-25")]
             tool_notifier: self.tool_notifier,
             listener: self.listener,
         }
@@ -395,6 +404,7 @@ pub struct HttpMcpServer {
     config: ServerConfig,
     dispatcher: Arc<JsonRpcDispatcher<McpError>>,
     session_storage: Arc<turul_mcp_session_storage::BoxedSessionStorage>,
+    #[cfg(feature = "protocol-2025-11-25")]
     stream_config: StreamConfig,
     // Single shared StreamManager instance
     stream_manager: Arc<StreamManager>,
@@ -403,8 +413,10 @@ pub struct HttpMcpServer {
     // Custom route registry for paths like .well-known
     route_registry: Arc<crate::routes::RouteRegistry>,
     // Tool fingerprint for session versioning (shared with both handlers)
+    #[cfg(feature = "protocol-2025-11-25")]
     tool_fingerprint: Option<String>,
     // Tool change notifier for restart/redeploy fingerprint mismatch
+    #[cfg(feature = "protocol-2025-11-25")]
     tool_notifier: Option<Arc<dyn crate::ToolChangeNotifier>>,
     // Caller-bound socket, taken on the first run
     listener: Option<PreboundListener>,
@@ -438,6 +450,40 @@ impl HttpMcpServer {
         self.dispatcher.registered_methods()
     }
 
+    /// Returns the handler that answers this server's requests, for any `turul-http` server.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn handler(&self) -> crate::McpHandler {
+        crate::McpHandler::new(
+            self.config.clone(),
+            self.streamable_handler.clone(),
+            Arc::clone(&self.route_registry),
+        )
+    }
+
+    #[cfg(feature = "protocol-2025-11-25")]
+    fn request_handler(&self) -> McpRequestHandler {
+        // One SessionMcpHandler outside the accept loop, sharing the middleware stack with streamable_handler
+        let mut session_handler = SessionMcpHandler::with_shared_stream_manager(
+            self.config.clone(),
+            Arc::clone(&self.dispatcher),
+            Arc::clone(&self.session_storage),
+            self.stream_config.clone(),
+            Arc::clone(&self.stream_manager),
+            Arc::clone(&self.streamable_handler.middleware_stack),
+        )
+        .with_tool_fingerprint(self.tool_fingerprint.clone());
+        if let Some(ref notifier) = self.tool_notifier {
+            session_handler = session_handler.with_tool_notifier(Arc::clone(notifier));
+        }
+
+        // Create combined handler that routes based on protocol version
+        McpRequestHandler {
+            session_handler,
+            streamable_handler: self.streamable_handler.clone(),
+            route_registry: Arc::clone(&self.route_registry),
+        }
+    }
+
     /// Runs the server: binds the address (or takes the pre-bound listener) and
     /// serves connections until binding or accepting fails. On 2025-11-25 it
     /// also starts session cleanup.
@@ -458,26 +504,10 @@ impl HttpMcpServer {
         #[cfg(feature = "protocol-2025-11-25")]
         info!("Session storage: {}", self.session_storage.backend_name());
 
-        // One SessionMcpHandler outside the accept loop, sharing the middleware stack with streamable_handler
-        let mut session_handler = SessionMcpHandler::with_shared_stream_manager(
-            self.config.clone(),
-            Arc::clone(&self.dispatcher),
-            Arc::clone(&self.session_storage),
-            self.stream_config.clone(),
-            Arc::clone(&self.stream_manager),
-            Arc::clone(&self.streamable_handler.middleware_stack),
-        )
-        .with_tool_fingerprint(self.tool_fingerprint.clone());
-        if let Some(ref notifier) = self.tool_notifier {
-            session_handler = session_handler.with_tool_notifier(Arc::clone(notifier));
-        }
-
-        // Create combined handler that routes based on protocol version
-        let handler = McpRequestHandler {
-            session_handler,
-            streamable_handler: self.streamable_handler.clone(),
-            route_registry: Arc::clone(&self.route_registry),
-        };
+        #[cfg(feature = "protocol-2026-07-28")]
+        let handler = self.handler();
+        #[cfg(feature = "protocol-2025-11-25")]
+        let handler = self.request_handler();
 
         loop {
             let (stream, peer_addr) = listener.accept().await?;
@@ -554,7 +584,19 @@ impl HttpMcpServer {
     }
 }
 
+#[cfg(feature = "protocol-2026-07-28")]
+async fn handle_request(
+    req: Request<hyper::body::Incoming>,
+    handler: crate::McpHandler,
+) -> std::result::Result<Response<turul_http::Body>, std::convert::Infallible> {
+    let body = |b: hyper::body::Incoming| {
+        turul_http::Body::wrap(b.map_err(|e| turul_http::BodyError::Source(Box::new(e))))
+    };
+    Ok(handler.answer(req.map(body)).await)
+}
+
 /// Combined handler that routes requests by MCP protocol version.
+#[cfg(feature = "protocol-2025-11-25")]
 #[derive(Clone)]
 struct McpRequestHandler {
     session_handler: SessionMcpHandler,
@@ -562,6 +604,7 @@ struct McpRequestHandler {
     route_registry: Arc<crate::routes::RouteRegistry>,
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
 async fn handle_request(
     req: Request<hyper::body::Incoming>,
     handler: McpRequestHandler,
@@ -613,15 +656,8 @@ async fn handle_request(
             }
         );
 
-        // The 2026 stateless build serves a single spec: every request goes to the
-        // streamable handler, whose Server Validation rejects unsupported
-        // MCP-Protocol-Version values with 400 + -32022. Routing legacy version
-        // headers to the 2025-era session handler would bypass that contract.
-        #[cfg(feature = "protocol-2026-07-28")]
-        let route_streamable = true;
         // An unrecognised version string is never treated as legacy: the session
         // handler would serve it, hiding the version error the spec requires.
-        #[cfg(feature = "protocol-2025-11-25")]
         let route_streamable = unrecognised_version || protocol_version.supports_streamable_http();
 
         if route_streamable {
@@ -672,9 +708,10 @@ async fn handle_request(
             }
             Err(validation_err) => {
                 // Path failed security validation — 400 Bad Request
-                warn!(
+                tracing::warn!(
                     "Route validation failed for path '{}': {}",
-                    path, validation_err
+                    path,
+                    validation_err
                 );
                 Ok(validation_err.into_response())
             }

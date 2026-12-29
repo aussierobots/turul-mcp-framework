@@ -119,6 +119,8 @@ pub mod notifications;
 pub mod prompt;
 pub mod resource;
 pub mod roots;
+#[cfg(all(feature = "http", feature = "protocol-2026-07-28"))]
+mod running;
 #[cfg(feature = "protocol-2025-11-25")]
 pub mod sampling;
 pub mod server;
@@ -187,6 +189,8 @@ pub use prompt::McpPrompt;
 pub use resource::McpResource;
 /// Root provider for workspace and project context
 pub use roots::McpRoot;
+#[cfg(all(feature = "http", feature = "protocol-2026-07-28"))]
+pub use running::RunningMcpServer;
 /// Sampling configuration for LLM inference parameters
 #[cfg(feature = "protocol-2025-11-25")]
 pub use sampling::McpSampling;

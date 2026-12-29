@@ -22,7 +22,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [features]
 default = ["http", "sse", "protocol-2026-07-28"]
 protocol-2025-11-25 = ["turul-mcp-derive/protocol-2025-11-25", "turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-builders/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25", "dep:turul-mcp-task-storage", "turul-mcp-task-storage/protocol-2025-11-25", "turul-http-mcp-server?/protocol-2025-11-25", "turul-mcp-session-storage/in-memory", "turul-mcp-task-storage/in-memory"]
-protocol-2026-07-28 = ["turul-mcp-derive/protocol-2026-07-28", "turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-builders/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "turul-http-mcp-server?/protocol-2026-07-28", "turul-mcp-session-storage/in-memory", "dep:turul-mcp-schema-validation"]
+protocol-2026-07-28 = ["turul-mcp-derive/protocol-2026-07-28", "turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-builders/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "turul-http-mcp-server?/protocol-2026-07-28", "turul-mcp-session-storage/in-memory", "dep:turul-mcp-schema-validation", "dep:turul-http", "dep:turul-rt-core"]
 http = ["turul-http-mcp-server"]
 sse = ["turul-http-mcp-server/sse"]
 sqlite = ["turul-mcp-session-storage/sqlite", "turul-mcp-task-storage?/sqlite", "turul-mcp-server-state-storage?/sqlite"]
@@ -45,6 +45,9 @@ turul-mcp-ext-server-card = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
+# The 2026-07-28 build runs on these.
+turul-http = { workspace = true, features = ["hyper"], optional = true }
+turul-rt-core = { workspace = true, optional = true }
 # Framework dependencies
 turul-rpc = { workspace = true, features = ["async"] }
 turul-mcp-protocol = { path = "../turul-mcp-protocol", version = "0.4.5", default-features = false }
@@ -77,6 +80,9 @@ regex.workspace = true
 urlencoding.workspace = true
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["native", "tokio"] }
+turul-rt-native.workspace = true
+turul-rt-tokio.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
 # Protocol feature comes from the server's own normal-dep forwarding; the dev-dep
 # must not also pull a default (protocol-2025-11-25), or the alias sees both specs.

@@ -195,6 +195,7 @@ default-members = [
 ]
 
 exclude = [
+  ".turul",
   # Archived examples: kept for reference, deliberately not built.
   # See EXAMPLES.md §Archived for why each was retired.
   "examples/archived",
@@ -253,6 +254,15 @@ bytes = "1"
 # This branch standardizes on the published `turul-rpc` 0.2 from crates.io for
 # every crate; 0.1 is not referenced anywhere on this branch.
 turul-rpc = { version = "0.2", default-features = false }
+
+# turul-rt and turul-http, from the clones scripts/fetch-turul.sh makes at the revisions in
+# ci/. Libraries use the contracts; examples and tests are applications and use the facade.
+turul-rt-core = { path = ".turul/turul-rt/crates/turul-rt-core", version = "0.0.1" }
+turul-rt = { path = ".turul/turul-rt/crates/turul-rt", version = "0.0.1", default-features = false }
+# The backends, which only tests name.
+turul-rt-tokio = { path = ".turul/turul-rt/crates/turul-rt-tokio", version = "0.0.1" }
+turul-rt-native = { path = ".turul/turul-rt/crates/turul-rt-native", version = "0.0.1" }
+turul-http = { path = ".turul/turul-http/crates/turul-http", version = "0.0.1" }
 
 # turul-jwt-validator — generic JWT/JWKS validator, upstream of what was
 # turul-mcp-oauth::jwt. Published crates.io pin (not a path dep) so the branch

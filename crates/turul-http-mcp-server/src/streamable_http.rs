@@ -1092,7 +1092,7 @@ impl StreamableHttpHandler {
                 JsonRpcMessage::Notification(notification) => {
                     // Sessionless ping notification: dispatch and return 202 Accepted
                     let dispatcher = Arc::clone(&self.dispatcher);
-                    tokio::spawn(async move {
+                    crate::rt::spawn(async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(notification, None)
                             .await
@@ -1625,7 +1625,7 @@ impl StreamableHttpHandler {
                         );
                     }
                 } else {
-                    tokio::spawn(async move {
+                    crate::rt::spawn(async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(
                                 notification_clone,
@@ -2061,7 +2061,7 @@ impl StreamableHttpHandler {
                 let connection_id_clone = connection_id.clone();
                 let stream_manager_clone = Arc::clone(&self.stream_manager);
 
-                tokio::spawn(async move {
+                crate::rt::spawn(async move {
                     debug!(
                         "Starting progress forwarding task for session: {}",
                         session_id_clone
@@ -2169,7 +2169,7 @@ impl StreamableHttpHandler {
         let headers = context.headers.clone();
         let self_clone = self.clone();
 
-        tokio::spawn(async move {
+        crate::rt::spawn(async move {
             debug!(
                 "Spawning streaming task for request ID: {:?}, wants_sse: {}",
                 request_id, wants_sse
@@ -2253,25 +2253,25 @@ impl StreamableHttpHandler {
                             // CRITICAL: Wait for progress task to complete and drop its sender_clone
                             // This ensures both senders are dropped before the stream tries to close
                             if let Some(completion_rx) = completion_rx {
-                                match tokio::time::timeout(
-                                    tokio::time::Duration::from_millis(100),
+                                match crate::rt::timeout(
+                                    std::time::Duration::from_millis(100),
                                     completion_rx,
                                 )
                                 .await
                                 {
-                                    Ok(Ok(())) => {
+                                    Some(Ok(())) => {
                                         debug!(
                                             "🔍 Main task: progress task completed successfully for request: {:?}",
                                             request_id
                                         );
                                     }
-                                    Ok(Err(_)) => {
+                                    Some(Err(_)) => {
                                         debug!(
                                             "🔍 Main task: progress task completion signal dropped for request: {:?}",
                                             request_id
                                         );
                                     }
-                                    Err(_) => {
+                                    None => {
                                         debug!(
                                             "🔍 Main task: progress task completion timeout for request: {:?}",
                                             request_id

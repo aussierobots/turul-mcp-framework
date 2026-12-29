@@ -630,20 +630,9 @@ impl McpServer {
             .registered_methods()
     }
 
-    /// Runs the server with HTTP transport (requires the `http` feature).
+    /// Starts what runs beside the requests and returns the HTTP server, not yet serving.
     #[cfg(feature = "http")]
-    pub async fn run_http(&self) -> Result<()> {
-        info!(
-            "Starting MCP server: {} v{}",
-            self.implementation.name, self.implementation.version
-        );
-        #[cfg(feature = "protocol-2025-11-25")]
-        info!("Session management: enabled with automatic cleanup");
-
-        if self.enable_sse {
-            info!("SSE notifications: enabled at GET {}", self.mcp_path);
-        }
-
+    pub(crate) async fn prepare(&self) -> turul_http_mcp_server::HttpMcpServer {
         // Start session cleanup task
         #[cfg(feature = "protocol-2025-11-25")]
         let _cleanup_task = self.session_manager.clone().start_cleanup_task();
@@ -715,6 +704,24 @@ impl McpServer {
             self.setup_sse_event_bridge().await;
         }
 
+        http_server
+    }
+
+    /// Runs the server with HTTP transport (requires the `http` feature).
+    #[cfg(feature = "http")]
+    pub async fn run_http(&self) -> Result<()> {
+        info!(
+            "Starting MCP server: {} v{}",
+            self.implementation.name, self.implementation.version
+        );
+        #[cfg(feature = "protocol-2025-11-25")]
+        info!("Session management: enabled with automatic cleanup");
+
+        if self.enable_sse {
+            info!("SSE notifications: enabled at GET {}", self.mcp_path);
+        }
+
+        let http_server = self.prepare().await;
         http_server.run().await.map_err(|http_err| match http_err {
             turul_http_mcp_server::HttpMcpError::Mcp(mcp_err) => mcp_err,
             turul_http_mcp_server::HttpMcpError::Http(http_err) => {
@@ -803,70 +810,7 @@ impl McpServer {
             info!("SSE notifications: enabled - SSE manager available for notifications");
         }
 
-        // Start session cleanup task
-        #[cfg(feature = "protocol-2025-11-25")]
-        let _cleanup_task = self.session_manager.clone().start_cleanup_task();
-
-        // Recover stuck tasks on startup (tasks stuck in Working/InputRequired after unclean shutdown)
-        #[cfg(feature = "protocol-2025-11-25")]
-        if let Some(ref runtime) = self.task_runtime {
-            match runtime.recover_stuck_tasks().await {
-                Ok(recovered) if !recovered.is_empty() => {
-                    info!(
-                        count = recovered.len(),
-                        "Recovered stuck tasks from previous session"
-                    );
-                }
-                Err(e) => {
-                    warn!(error = %e, "Failed to recover stuck tasks on startup");
-                }
-                _ => {}
-            }
-        }
-
-        // Sync tool registry with shared storage on startup (coordination mode only)
-        #[cfg(feature = "dynamic-tools")]
-        if self.coordination_enabled
-            && let Some(ref registry) = self.tool_registry
-        {
-            match registry.sync_from_storage().await {
-                Ok(crate::tool_registry::SyncResult::InitializedStorage) => {
-                    info!("Dynamic: initialized shared storage with local tool state");
-                }
-                Ok(crate::tool_registry::SyncResult::InSync) => {
-                    info!("Dynamic: local tools match shared storage");
-                }
-                Ok(crate::tool_registry::SyncResult::UpdatedStorage { old_fingerprint }) => {
-                    warn!(
-                        "Dynamic: updated shared storage (old fingerprint: {}). Other running instances may be serving stale tools.",
-                        old_fingerprint
-                    );
-                }
-                Err(e) => {
-                    error!(
-                        "Dynamic: failed to sync with shared storage: {}. Continuing with local state.",
-                        e
-                    );
-                }
-            }
-
-            // Start background polling for cross-instance changes
-            let poll_interval = registry.check_ttl();
-            let _poll_handle = registry.start_polling(poll_interval);
-            debug!(
-                "Dynamic: started background polling (interval: {:?})",
-                poll_interval
-            );
-        }
-
-        let http_server = self.build_configured_http_builder().build();
-
-        // `broadcast_event()` delivers here as it does under `run`.
-        #[cfg(feature = "protocol-2026-07-28")]
-        {
-            self.install_event_dispatcher(&http_server).await;
-            self.setup_sse_event_bridge().await;
-        }
+        let http_server = self.prepare().await;
 
         // Run server in background task
         let server_task = {

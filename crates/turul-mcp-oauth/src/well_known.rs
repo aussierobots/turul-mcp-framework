@@ -8,7 +8,7 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode};
 
-use turul_http_mcp_server::routes::{RouteBody, RouteHandler};
+use turul_http_mcp_server::routes::{RouteBody, RouteHandler, route_body};
 
 use crate::metadata::ProtectedResourceMetadata;
 
@@ -38,11 +38,7 @@ impl RouteHandler for WellKnownOAuthHandler {
             .status(StatusCode::OK)
             .header("Content-Type", "application/json")
             .header("Cache-Control", "public, max-age=3600")
-            .body(
-                Full::new(Bytes::from(self.metadata_json.clone()))
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(self.metadata_json.clone()))
             .unwrap()
     }
 }
