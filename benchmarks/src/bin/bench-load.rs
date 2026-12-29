@@ -98,10 +98,7 @@ async fn cancel(url: &str, count: usize) -> Outcome<Value> {
         .await?
         .json()
         .await?;
-    let text = reply["result"]["content"][0]["text"]
-        .as_str()
-        .ok_or_else(|| format!("no drop times: {reply}"))?;
-    let dropped: Value = serde_json::from_str(text)?;
+    let dropped = &reply["result"]["structuredContent"]["value"];
     let times = closed
         .iter()
         .map(|(nonce, at)| {
