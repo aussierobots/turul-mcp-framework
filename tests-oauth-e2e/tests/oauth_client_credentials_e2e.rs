@@ -118,7 +118,7 @@ impl Respond for Issuer {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn list_tools_through_the_full_flow_on_a_real_resource_server() {
     let as_server = MockServer::start().await;
     let issuer = as_server.uri();
@@ -141,7 +141,9 @@ async fn list_tools_through_the_full_flow_on_a_real_resource_server() {
         .mount(&as_server)
         .await;
 
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let resource = format!(
         "http://127.0.0.1:{}/mcp",
         listener.local_addr().unwrap().port()
@@ -172,15 +174,13 @@ async fn list_tools_through_the_full_flow_on_a_real_resource_server() {
         .name("oauth-cc-e2e")
         .version("1.0.0")
         .tool(Echo::default())
-        .middleware(middleware)
-        .listener(listener);
+        .middleware(middleware);
     for p in metadata.well_known_paths() {
         builder = builder.route(&p, well_known.clone());
     }
     let server = builder.build().unwrap();
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let probe = reqwest::Client::new();
     for _ in 0..50 {
         if probe.get(&resource).send().await.is_ok() {

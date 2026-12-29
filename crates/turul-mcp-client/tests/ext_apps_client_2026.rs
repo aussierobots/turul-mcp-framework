@@ -129,7 +129,9 @@ fn ui(visibility: Option<Vec<UiToolVisibility>>) -> HashMap<String, Value> {
 }
 
 async fn start_server() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("ext-apps-client-2026")
@@ -142,12 +144,10 @@ async fn start_server() -> String {
         ))
         .tool(UiTool::new("plain", HashMap::new()))
         .resource(View)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -181,7 +181,7 @@ async fn call_text(client: &McpClient) -> String {
 /// Apps §Client (Host) Capabilities: a host declares
 /// `io.modelcontextprotocol/ui` with `mimeTypes`. The opt-in reaches the
 /// server's per-request capabilities; without it nothing is declared.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn apps_client_declares_ui_extension_with_mime_types_only_when_opted_in() {
     let url = start_server().await;
     assert_eq!(call_text(&client(&url, true).await).await, "ui");
@@ -191,7 +191,7 @@ async fn apps_client_declares_ui_extension_with_mime_types_only_when_opted_in() 
 /// Apps §Visibility: absent `visibility` is `["model", "app"]`; a tool
 /// without `"model"` is app-only. The split keeps tools without `_meta.ui`
 /// model-visible.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn apps_visibility_split_separates_app_only_tools_from_model_visible_ones() {
     let url = start_server().await;
     let tools = client(&url, true)
@@ -219,7 +219,7 @@ async fn apps_visibility_split_separates_app_only_tools_from_model_visible_ones(
 }
 
 /// Apps §UI Resource Format: `_meta.ui` rides the `resources/read` content item.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn apps_resource_ui_meta_is_read_from_the_read_content_item() {
     let url = start_server().await;
     let contents = client(&url, true)

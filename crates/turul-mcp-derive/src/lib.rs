@@ -9,7 +9,7 @@
 //! ```toml
 //! [dependencies]
 //! turul-mcp-server = "0.4"
-//! tokio = { version = "1", features = ["full"] }
+//! turul-rt = { version = "0.3", features = ["tokio"] }
 //! ```
 //!
 //! ```rust,no_run
@@ -20,14 +20,12 @@
 //!     Ok(a + b)
 //! }
 //!
-//! #[tokio::main]
-//! async fn main() -> McpResult<()> {
-//!     McpServer::builder()
-//!         .name("calculator")
-//!         .tool_fn(add)
-//!         .build()?
-//!         .run()
-//!         .await
+//! #[turul_rt::main(backend = "tokio")]
+//! async fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8000".parse()?).await?;
+//!     let server = McpServer::builder().name("calculator").tool_fn(add).build()?;
+//!     let mut running = server.serve(listener).await?;
+//!     Err(running.failed().await.into())
 //! }
 //! ```
 //!
@@ -49,8 +47,9 @@
 //!     }
 //! }
 //!
-//! # async fn run() -> McpResult<()> {
-//! McpServer::builder().name("greeter").tool(Greet::default()).build()?.run().await
+//! # fn build() -> McpResult<()> {
+//! let server = McpServer::builder().name("greeter").tool(Greet::default()).build()?;
+//! # Ok(())
 //! # }
 //! ```
 //!

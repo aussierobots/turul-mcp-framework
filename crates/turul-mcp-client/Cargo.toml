@@ -115,6 +115,8 @@ client-2025-11-25-only = []
 client-2026-07-28-only = ["dep:turul-mcp-protocol-2026-07-28", "dep:turul-mcp-schema-validation"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt-tokio.workspace = true
 regex = { workspace = true }
 tokio-test.workspace = true
 wiremock.workspace = true

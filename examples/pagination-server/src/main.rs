@@ -19,7 +19,6 @@ use tempfile::TempDir;
 use tracing::{error, info};
 use turul_mcp_derive::McpTool;
 use turul_mcp_protocol::{McpError, McpResult};
-use turul_mcp_server::prelude::*;
 use turul_mcp_server::{McpServer, SessionContext};
 
 #[derive(Parser)]

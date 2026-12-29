@@ -18,6 +18,8 @@ autotests = false
 publish = false
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt-tokio.workspace = true
 turul-mcp-client = { path = "../crates/turul-mcp-client", version = "0.4", features = [
   "ext-tasks",
 ] }

@@ -65,10 +65,15 @@ RunningMcpServer::{handler, local_addr, failed, shutdown}
   same server. `handler()` implements `turul_http::Handler`.
 - `RunningMcpServer` is the only owner of the root scope. Dropping it cancels
   everything and commits nothing. A handler that outlives it answers 503.
-- On Lambda, `LambdaMcpServer::handler()` calls `start()` and keeps the running server
-  inside the handler. The application uses `#[turul_rt::main(backend = "tokio")]`, and
-  `run_streaming` creates no runtime. Each invocation runs inside the stored handle's
-  context, because a task that `lambda_runtime` spawns does not carry one.
+- On Lambda, `LambdaMcpServer::handler()` takes the current `RuntimeHandle`, fails
+  without one, and starts the extensions' background work on a scope that the handler
+  keeps. It does not call `start()`, which consumes the server and builds a handler
+  Lambda does not use. The application uses `#[turul_rt::main(backend = "tokio")]`, and
+  `run_streaming` creates no runtime. Each invocation, and the body it answers with,
+  is polled inside the stored handle's context, because a task that `lambda_runtime`
+  spawns does not carry one.
+- The body of a streamed Lambda response fails with `turul_http::BodyError`: a custom
+  route's body is the server's own body type, and no `hyper::Error` can be made of it.
 - `run`, `run_with_sse_access`, `bind_address` and `listener` go on this build. The
   application binds the socket, so it knows the address before it serves.
 
@@ -344,3 +349,5 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   and HTTP clients in; one owner for start and shutdown; admission for task creation;
   awaited delivery for request notifications; the subscription id's type. Revised again:
   bounds for every wait in shutdown, Lambda's start, and the client's timers.
+- **2026-12-29**: Lambda as built: the handler starts the background work itself, and
+  the streamed body's error type changes.

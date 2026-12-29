@@ -1,13 +1,10 @@
 //! Wire-level acceptance for OAuth 2.1 resource-server behavior on the 2026
-//! default transport (Builder → `server.run()` → real HTTP).
+//! default transport (Builder → `server.serve()` → real HTTP).
 //!
 //! Authorization §Token Handling: "Invalid or expired tokens MUST receive a
 //! HTTP 401 response." §Overview: "MCP servers MUST implement OAuth 2.0
 //! Protected Resource Metadata (RFC 9728)" — the `WWW-Authenticate`
 //! challenge points clients at the metadata URL.
-
-#[path = "../../crates/turul-mcp-server/tests/common/mod.rs"]
-mod common;
 
 use turul_mcp_derive::McpTool;
 use turul_mcp_oauth::ProtectedResourceMetadata;
@@ -26,7 +23,10 @@ impl EchoTool {
 /// OAuth-protected 2026 server. The JWKS URI is unreachable on purpose —
 /// missing/garbage bearers must be rejected before any JWKS fetch.
 async fn start_oauth_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
 
     let metadata = ProtectedResourceMetadata::new(
         format!("http://127.0.0.1:{port}/mcp"),
@@ -43,16 +43,14 @@ async fn start_oauth_server() -> String {
         .name("oauth-2026-test")
         .version("0.4.0")
         .tool(EchoTool::default())
-        .middleware(auth_middleware)
-        .listener(listener);
+        .middleware(auth_middleware);
     for (path, handler) in routes {
         builder = builder.route(&path, handler);
     }
     let server = builder.build().expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -92,7 +90,7 @@ async fn discover(url: &str, bearer: Option<&str>) -> reqwest::Response {
     .expect("POST")
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn missing_bearer_gets_401_with_www_authenticate_challenge() {
     let url = start_oauth_server().await;
     let resp = discover(&url, None).await;
@@ -110,7 +108,7 @@ async fn missing_bearer_gets_401_with_www_authenticate_challenge() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn garbage_bearer_gets_401_invalid_token() {
     let url = start_oauth_server().await;
     let resp = discover(&url, Some("not-a-jwt")).await;
@@ -129,7 +127,7 @@ async fn garbage_bearer_gets_401_invalid_token() {
 
 /// Auth outranks request validation: a request that ALSO lacks `_meta` gets
 /// the 401 challenge, not the -32602 — token validation runs first.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn auth_401_outranks_meta_validation_400() {
     let url = start_oauth_server().await;
     let client = reqwest::Client::new();
@@ -151,7 +149,7 @@ async fn auth_401_outranks_meta_validation_400() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn protected_resource_metadata_is_served_on_well_known_routes() {
     let url = start_oauth_server().await;
     let base = url.strip_suffix("/mcp").unwrap();
@@ -181,7 +179,7 @@ async fn protected_resource_metadata_is_served_on_well_known_routes() {
 /// NOT be cached". Asserted on every status the challenge builder emits, since
 /// they share one response path — a cached 401 would keep a client locked out
 /// after it obtains a token.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn challenges_are_not_cacheable() {
     let url = start_oauth_server().await;
 
@@ -234,7 +232,7 @@ async fn challenges_are_not_cacheable() {
 /// DNS-rebinding gate that answers 403 on the MCP endpoint. A hostile `Origin`
 /// must not turn discovery into a 403 — the document is public and carries no
 /// credentials.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn hostile_origin_does_not_block_the_well_known_metadata() {
     let url = start_oauth_server().await;
     let base = url.strip_suffix("/mcp").unwrap();
@@ -286,7 +284,7 @@ async fn hostile_origin_does_not_block_the_well_known_metadata() {
 /// Authorization §Error Handling: "400 Bad Request: Malformed authorization
 /// request" (RFC 6750 §3.1 invalid_request) — a PRESENT but malformed
 /// Authorization header is 400, distinguishable from the missing-header 401.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn malformed_authorization_header_gets_400_invalid_request() {
     let url = start_oauth_server().await;
     let client = reqwest::Client::new();

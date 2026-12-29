@@ -1,10 +1,10 @@
 //! Build [Model Context Protocol](https://modelcontextprotocol.io) servers in Rust
 //! with a few lines of code.
 //!
-//! Write a tool as an ordinary `async fn`, register it, and run. The framework
+//! Write a tool as an ordinary `async fn`, register it, and serve. The framework
 //! derives the JSON schema, the method names and the wire format from your types.
 //! This crate is the entry point: it re-exports the macros and everything a
-//! server needs, so most projects depend on it and `tokio` alone.
+//! server needs; a project adds only its runtime, `turul-rt` on MCP 2026-07-28 and `tokio` on 2025-11-25.
 //!
 //! - Tools from `#[mcp_tool]` functions or `#[derive(McpTool)]` structs; resources and prompts
 //!   from their own macros, derives or builders.
@@ -16,33 +16,8 @@
 //!
 //! # Example
 //!
-//! ```toml
-//! [dependencies]
-//! turul-mcp-server = "0.4"
-//! tokio = { version = "1", features = ["full"] }
-//! ```
-//!
-//! ```rust,no_run
-//! use turul_mcp_server::prelude::*;
-//!
-//! #[mcp_tool(name = "add", description = "Add two numbers")]
-//! async fn add(a: f64, b: f64) -> McpResult<f64> {
-//!     Ok(a + b)
-//! }
-//!
-//! #[tokio::main]
-//! async fn main() -> McpResult<()> {
-//!     McpServer::builder()
-//!         .name("calculator")
-//!         .tool_fn(add)
-//!         .build()?
-//!         .run()
-//!         .await
-//! }
-//! ```
-//!
-//! The server listens on `http://127.0.0.1:8000/mcp`. Change it with
-//! [`McpServerBuilder::bind_address`] and [`McpServerBuilder::mcp_path`].
+#![cfg_attr(feature = "protocol-2026-07-28", doc = include_str!("example_2026.md"))]
+#![cfg_attr(feature = "protocol-2025-11-25", doc = include_str!("example_2025.md"))]
 //!
 //! For a tool that carries state or configuration, derive it on a struct:
 //!
@@ -62,8 +37,9 @@
 //!     }
 //! }
 //!
-//! # async fn run() -> McpResult<()> {
-//! McpServer::builder().name("greeter").tool(Greet::default()).build()?.run().await
+//! # fn build() -> McpResult<()> {
+//! let server = McpServer::builder().name("greeter").tool(Greet::default()).build()?;
+//! # Ok(())
 //! # }
 //! ```
 //!

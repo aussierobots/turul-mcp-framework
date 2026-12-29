@@ -32,20 +32,20 @@ impl EchoTool {
 }
 
 async fn start_2026_server() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
 
     let server = McpServer::builder()
         .name("e2e-2026-real")
         .version("0.4.0")
         .tool(EchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     // 405 on GET = the accept loop is live (2026 endpoint is POST-only).
@@ -59,7 +59,7 @@ async fn start_2026_server() -> String {
     url
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn bilingual_client_negotiates_and_calls_tools_on_a_real_2026_server() {
     let url = start_2026_server().await;
 
@@ -142,21 +142,21 @@ impl GatedEchoTool {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn mrtr_round_trip_through_the_bilingual_client() {
     // Server with the gated tool.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("e2e-2026-mrtr")
         .version("0.4.0")
         .tool(GatedEchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -266,23 +266,23 @@ impl turul_mcp_server::McpTool for ExecuteSqlTool {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn client_mirrors_mcp_param_headers_from_x_mcp_header_annotations() {
     // The server VALIDATES Mcp-Param-* (an annotated argument without its
     // header is rejected -32020), so a green call below proves the client
     // actually emitted the mirror header.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("e2e-2026-param")
         .version("0.4.0")
         .tool(ExecuteSqlTool::new())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -324,7 +324,9 @@ async fn client_mirrors_mcp_param_headers_from_x_mcp_header_annotations() {
 }
 
 async fn start_listen_server() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("e2e-2026-listen")
@@ -332,12 +334,10 @@ async fn start_listen_server() -> String {
         .tool(EmitOnceTool::default())
         .with_resources()
         .with_prompts()
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -349,7 +349,7 @@ async fn start_listen_server() -> String {
     url
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn client_subscriptions_listen_receives_filtered_notifications() {
     // Real server with the broadcast-triggering tool; the client opens a
     // listen stream, a second request triggers server-wide broadcasts, and
@@ -542,19 +542,19 @@ impl turul_mcp_server::McpPrompt for GatedPrompt {
 }
 
 async fn start_gated_server() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("e2e-2026-mrtr-full")
         .version("0.4.0")
         .resource(GatedResource)
         .prompt(GatedPrompt)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -575,7 +575,7 @@ async fn connect_elicit_client(url: &str) -> McpClient {
     client
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn mrtr_round_trip_on_resources_read_through_the_client() {
     let url = start_gated_server().await;
     let client = connect_elicit_client(&url).await;
@@ -611,7 +611,7 @@ async fn mrtr_round_trip_on_resources_read_through_the_client() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn mrtr_round_trip_on_prompts_get_through_the_client() {
     let url = start_gated_server().await;
     let client = connect_elicit_client(&url).await;
@@ -669,21 +669,21 @@ impl ProgressWorkerTool {
 /// the progress notification comes back on the request stream before the
 /// final result; the discover accessors expose the server's declared
 /// capabilities and instructions.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn progress_feed_and_discovered_server_accessors() {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("e2e-2026-progress")
         .version("0.4.0")
         .instructions("Use progress_worker for long jobs.")
         .tool(ProgressWorkerTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -743,7 +743,7 @@ async fn progress_feed_and_discovered_server_accessors() {
 }
 
 /// The client's timeout bounds a request. A listen stream stays open until it is dropped.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn a_listen_stream_outlives_the_request_timeout() {
     let url = start_listen_server().await;
     let timeout = std::time::Duration::from_millis(500);

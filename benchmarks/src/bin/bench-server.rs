@@ -162,9 +162,9 @@ impl turul_mcp_server::McpCompletion for Languages {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into()).await?;
     let addr = listener.local_addr()?;
     let server = McpServer::builder()
         .name("bench")
@@ -194,9 +194,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             reference: CompletionReference::Prompt(PromptReference::new("review")),
             argument: CompleteArgument::new("language", ""),
         })
-        .listener(listener)
         .build()?;
     println!("listening {addr}");
-    server.run().await?;
-    Ok(())
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
