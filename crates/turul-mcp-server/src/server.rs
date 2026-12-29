@@ -105,6 +105,9 @@ use turul_mcp_protocol::*;
 
 /// Main MCP server
 pub struct McpServer {
+    /// How long `shutdown` lets requests and tasks finish.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) shutdown_grace: std::time::Duration,
     /// Server implementation information
     pub implementation: Implementation,
     /// Server capabilities
@@ -310,6 +313,8 @@ impl McpServer {
         };
 
         Self {
+            #[cfg(feature = "protocol-2026-07-28")]
+            shutdown_grace: std::time::Duration::from_secs(30),
             implementation,
             capabilities,
             tools,
@@ -649,6 +654,18 @@ impl McpServer {
     }
 
     /// Starts what runs beside the requests and returns the HTTP server, not yet serving.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn with_shutdown_grace(mut self, grace: std::time::Duration) -> Self {
+        self.shutdown_grace = grace;
+        self
+    }
+
+    /// The Tasks runtime, which `shutdown` settles.
+    #[cfg(feature = "ext-tasks")]
+    pub(crate) fn tasks(&self) -> Option<Arc<crate::ext_tasks::ExtTasksRuntime>> {
+        self.ext_tasks_runtime.clone()
+    }
+
     /// Starts, on `scope`, the work an extension runs beside requests. For a transport that
     /// hosts the handlers itself, such as the Lambda one.
     #[cfg(feature = "protocol-2026-07-28")]

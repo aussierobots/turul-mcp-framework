@@ -19,6 +19,8 @@ pub struct RunningMcpServer {
     /// Owns everything the server runs beside its requests.
     scope: TaskScope,
     grace: Duration,
+    #[cfg(feature = "ext-tasks")]
+    tasks: Option<std::sync::Arc<crate::ext_tasks::ExtTasksRuntime>>,
 }
 
 impl McpServer {
@@ -52,17 +54,20 @@ impl McpServer {
             )
         })?;
         let scope = runtime.scope();
+        let grace = self.shutdown_grace;
+        #[cfg(feature = "ext-tasks")]
+        let tasks = self.tasks();
         let http = self.prepare(&scope).await;
         Ok(RunningMcpServer {
             handler: http.handler(),
             http: None,
             scope,
-            grace: DEFAULT_GRACE,
+            grace,
+            #[cfg(feature = "ext-tasks")]
+            tasks,
         })
     }
 }
-
-const DEFAULT_GRACE: Duration = Duration::from_secs(30);
 
 /// A tool may take longer than turul-http's 30 s to its first byte, and a listen stream holds a
 /// connection, so neither has a limit here. An idle connection is kept longer than the 90 s for
@@ -96,13 +101,38 @@ impl RunningMcpServer {
         }
     }
 
-    /// Ends every `subscriptions/listen` stream with its result, stops accepting connections
-    /// and gives requests in flight 30 s to finish.
+    /// Stops the server:
+    ///
+    /// - no task is created from here on;
+    /// - every `subscriptions/listen` stream ends with its result;
+    /// - no connection is accepted, and requests and tasks have the grace set with
+    ///   [`shutdown_grace`](crate::McpServerBuilder::shutdown_grace) to finish;
+    /// - a task that waits for input, or is still running after the grace, is cancelled and
+    ///   becomes `failed`.
+    ///
+    /// An application that hosts the handler stops its own HTTP server beside this call.
     pub async fn shutdown(mut self) {
-        self.handler.stream_manager().close_listen_streams();
-        if let Some(http) = self.http.take() {
-            http.shutdown(self.grace).await;
+        #[cfg(feature = "ext-tasks")]
+        if let Some(tasks) = &self.tasks {
+            tasks.close_admission();
         }
+        self.handler.stream_manager().close_listen_streams();
+        let http = self.http.take();
+        let grace = self.grace;
+        let requests = async {
+            if let Some(http) = http {
+                http.shutdown(grace).await;
+            }
+        };
+        #[cfg(feature = "ext-tasks")]
+        match &self.tasks {
+            Some(tasks) => {
+                futures::future::join(requests, tasks.finish_workers(grace)).await;
+            }
+            None => requests.await,
+        }
+        #[cfg(not(feature = "ext-tasks"))]
+        requests.await;
         self.scope.cancel();
     }
 }

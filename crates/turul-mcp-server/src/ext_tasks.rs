@@ -26,6 +26,7 @@
 //! mutually-untrusting callers must configure OAuth.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -123,6 +124,30 @@ fn owner_from_session(session: &Option<SessionContext>) -> Option<String> {
         .filter(|sub| !sub.is_empty())
 }
 
+/// A task's worker on this instance.
+struct Worker {
+    handle: JoinHandle<()>,
+    /// Who may read the task.
+    owner: Option<String>,
+    /// Set while the outcome is being written; such a worker is not cancelled.
+    finishing: bool,
+}
+
+/// Counts an admitted creation until its worker is recorded.
+struct Admitted<'a>(&'a AtomicUsize);
+
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How long cancelled workers have to stop, and how long their tasks then have to be settled.
+const CANCEL_WAIT: Duration = Duration::from_secs(1);
+const SETTLE_WAIT: Duration = Duration::from_secs(5);
+/// How often `shutdown` looks at the workers that are left.
+const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
+
 /// Runtime pairing the durable [`TaskStore`] with in-process workers.
 ///
 /// Deliberately holds NO channel for input resumption. A parked worker
@@ -136,7 +161,11 @@ pub struct ExtTasksRuntime {
     /// a cancel arriving on another instance still flips the stored status,
     /// which the worker observes on its next poll. This only makes the local
     /// case immediate.
-    workers: Mutex<HashMap<String, JoinHandle<()>>>,
+    workers: Mutex<HashMap<String, Worker>>,
+    /// Set when the server shuts down; no task is created after.
+    closed: AtomicBool,
+    /// Creations that were admitted and have not recorded their worker yet.
+    creating: AtomicUsize,
     /// The running server's scope, which owns every creation and every worker.
     scope: OnceLock<ScopeHandle>,
 }
@@ -147,6 +176,8 @@ impl ExtTasksRuntime {
         Self {
             store,
             workers: Mutex::new(HashMap::new()),
+            closed: AtomicBool::new(false),
+            creating: AtomicUsize::new(0),
             scope: OnceLock::new(),
         }
     }
@@ -174,6 +205,95 @@ impl ExtTasksRuntime {
                 Err(e) => warn!(error = %e, "ext-tasks retention sweep failed"),
             }
         }
+    }
+
+    /// Refuses every task from here on.
+    pub(crate) fn close_admission(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Gives the workers `grace` to finish, cancels those that wait for input or are left after
+    /// it, and marks their tasks `failed`.
+    pub(crate) async fn finish_workers(&self, grace: Duration) {
+        let runtime = turul_rt_core::RuntimeHandle::current();
+        let mut cancelled = Vec::new();
+        let in_grace = async {
+            while self.creating.load(Ordering::SeqCst) > 0 || !self.worker_ids().is_empty() {
+                for (id, owner) in self.running_workers() {
+                    // Waiting for a person would only use up the grace.
+                    if let Ok(Some(task)) = self.store.get(&id, owner.as_deref()).await
+                        && task.status == TaskStatus::InputRequired
+                    {
+                        cancelled.extend(self.cancel_worker(&id));
+                    }
+                }
+                crate::rt::sleep(SHUTDOWN_POLL).await;
+            }
+        };
+        let _ = runtime.timeout(grace, in_grace).await;
+        cancelled.extend(
+            self.worker_ids()
+                .iter()
+                .filter_map(|id| self.cancel_worker(id)),
+        );
+
+        let (ids, handles): (Vec<String>, Vec<JoinHandle<()>>) = cancelled.into_iter().unzip();
+        // A worker stops when its work next yields.
+        let _ = runtime
+            .timeout(CANCEL_WAIT, futures::future::join_all(handles))
+            .await;
+
+        let mut unsettled: std::collections::BTreeSet<String> = ids.into_iter().collect();
+        let settle = async {
+            // Creations still running, and outcomes being written.
+            while self.creating.load(Ordering::SeqCst) > 0
+                || self.worker_ids().len() > self.running_workers().len()
+            {
+                crate::rt::sleep(SHUTDOWN_POLL).await;
+            }
+            for id in self.worker_ids() {
+                unsettled.extend(self.cancel_worker(&id).map(|(id, _)| id));
+            }
+            for id in unsettled.clone() {
+                let error = serde_json::json!({ "code": -32603, "message": "server shut down" });
+                // A result or a cancel that came first stays.
+                if let Err(e) = self.store.fail(&id, error).await {
+                    debug!(task_id = id, error = %e, "task was already settled");
+                }
+                unsettled.remove(&id);
+            }
+        };
+        if runtime.timeout(SETTLE_WAIT, settle).await.is_err() {
+            for id in unsettled {
+                warn!(task_id = id, "task not settled at shutdown");
+            }
+        }
+    }
+
+    fn worker_ids(&self) -> Vec<String> {
+        let workers = self.workers.lock().expect("workers lock");
+        workers.keys().cloned().collect()
+    }
+
+    /// The workers that are not writing their outcome, with each task's owner.
+    fn running_workers(&self) -> Vec<(String, Option<String>)> {
+        let workers = self.workers.lock().expect("workers lock");
+        workers
+            .iter()
+            .filter(|(_, w)| !w.finishing)
+            .map(|(id, w)| (id.clone(), w.owner.clone()))
+            .collect()
+    }
+
+    /// Cancels a worker that is not writing its outcome, and forgets it.
+    fn cancel_worker(&self, task_id: &str) -> Option<(String, JoinHandle<()>)> {
+        let mut workers = self.workers.lock().expect("workers lock");
+        if workers.get(task_id).is_none_or(|w| w.finishing) {
+            return None;
+        }
+        let worker = workers.remove(task_id)?;
+        worker.handle.abort();
+        Some((task_id.to_string(), worker.handle))
     }
 
     /// Returns the task store backing this runtime.
@@ -231,13 +351,24 @@ impl ExtTasksRuntime {
         };
         let owner = owner_from_session(&session);
 
+        // Counted before the check, so that `shutdown` waits for every creation it let in.
+        self.creating.fetch_add(1, Ordering::SeqCst);
+        let _admitted = Admitted(&self.creating);
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(McpError::JsonRpcError {
+                code: -32603,
+                message: "server shutting down".to_string(),
+                data: None,
+            });
+        }
+
         // Durably created BEFORE the response is sent (upstream overview:
         // "A CreateTaskResult is not returned until the task is findable").
         self.store
             .create(TaskState {
                 fields: fields.clone(),
                 status: TaskStatus::Working,
-                owner,
+                owner: owner.clone(),
                 input_requests: None,
                 collected_responses: InputResponses::new(),
                 request_state: None,
@@ -259,7 +390,14 @@ impl ExtTasksRuntime {
             .spawn(async move {
                 runtime.worker(worker_task_id, tool, args, session).await;
             });
-        workers.insert(task_id, worker);
+        workers.insert(
+            task_id,
+            Worker {
+                handle: worker,
+                owner,
+                finishing: false,
+            },
+        );
         drop(workers);
 
         Ok(CreateTaskResult::new(Task {
@@ -413,6 +551,9 @@ impl ExtTasksRuntime {
         outcome: Result<Value, Value>,
         session: &Option<SessionContext>,
     ) {
+        if let Some(worker) = self.workers.lock().expect("workers lock").get_mut(task_id) {
+            worker.finishing = true;
+        }
         let stored = match outcome {
             Ok(result) => self.store.complete(task_id, result).await,
             Err(error) => self.store.fail(task_id, error).await,
@@ -459,8 +600,8 @@ impl ExtTasksRuntime {
             // worker on any instance — including one parked waiting for input
             // — sees it on its next poll and stops. Aborting here just makes
             // the same-instance case immediate.
-            if let Some(handle) = self.workers.lock().expect("workers lock").remove(task_id) {
-                handle.abort();
+            if let Some(worker) = self.workers.lock().expect("workers lock").remove(task_id) {
+                worker.handle.abort();
             }
         }
         Ok(cancelled)

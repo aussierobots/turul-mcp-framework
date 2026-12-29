@@ -32,6 +32,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Limit it in middleware keyed by the authenticated caller, or in front of the
   server (gateway, load balancer, WAF).
 
+### Added
+
+- **Graceful shutdown** (2026-07-28). `RunningMcpServer::shutdown` ends every
+  `subscriptions/listen` stream with its result, refuses new tasks with -32603,
+  gives requests and tasks the grace set with `McpServerBuilder::shutdown_grace`
+  (30 s by default), and marks a task that waits for input or outlasts the grace
+  `failed`.
+
 ### Fixed
 
 - **`resources/read` no longer keeps an entry for every request** (2026-07-28).

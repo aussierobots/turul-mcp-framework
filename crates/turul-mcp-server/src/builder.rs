@@ -69,6 +69,10 @@ pub struct McpServerBuilder {
     #[cfg(feature = "ext-tasks")]
     ext_task_retention: Option<(turul_mcp_ext_tasks::RetentionPolicy, std::time::Duration)>,
 
+    /// How long `shutdown` lets requests and tasks finish.
+    #[cfg(feature = "protocol-2026-07-28")]
+    shutdown_grace: std::time::Duration,
+
     /// Resource URIs served by the Skills extension. One URI serves one
     /// content: a later `.resource()` on one of these is refused.
     #[cfg(feature = "ext-skills")]
@@ -313,6 +317,8 @@ impl McpServerBuilder {
             ext_task_tools: std::collections::HashMap::new(),
             #[cfg(feature = "ext-tasks")]
             ext_task_retention: None,
+            #[cfg(feature = "protocol-2026-07-28")]
+            shutdown_grace: std::time::Duration::from_secs(30),
             #[cfg(feature = "ext-skills")]
             ext_skill_uris: std::collections::HashSet::new(),
             #[cfg(feature = "protocol-2026-07-28")]
@@ -592,6 +598,14 @@ impl McpServerBuilder {
             .handler(SkillsListHandler(Arc::clone(&runtime)))
             .handler(SkillsGetHandler(Arc::clone(&runtime)))
             .handler(DirectoryReadHandler(runtime))
+    }
+
+    /// How long [`shutdown`](crate::RunningMcpServer::shutdown) lets requests and tasks finish
+    /// before it cancels them. 30 s unless set.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn shutdown_grace(mut self, grace: std::time::Duration) -> Self {
+        self.shutdown_grace = grace;
+        self
     }
 
     /// Runs the task retention sweep on a timer.
@@ -2294,7 +2308,7 @@ impl McpServerBuilder {
         }
 
         // Create server
-        Ok(McpServer::new(
+        let server = McpServer::new(
             implementation,
             self.capabilities,
             self.tools,
@@ -2334,7 +2348,10 @@ impl McpServerBuilder {
             self.allow_unauthenticated_ping,
             #[cfg(feature = "http")]
             self.origin_policy,
-        ))
+        );
+        #[cfg(feature = "protocol-2026-07-28")]
+        let server = server.with_shutdown_grace(self.shutdown_grace);
+        Ok(server)
     }
 }
 
