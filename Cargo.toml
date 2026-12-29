@@ -109,6 +109,8 @@ members = [
   "tests-ext-tasks",
   # Client against a real OAuth resource server, per crypto backend.
   "tests-oauth-e2e",
+  # Performance baselines, built by a CI gate and run by hand.
+  "benchmarks",
   "tests/resources",
   "tests/prompts",
   "tests/tools",

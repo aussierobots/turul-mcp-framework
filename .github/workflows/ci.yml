@@ -139,6 +139,8 @@ jobs:
         run: cargo test -p turul-mcp-client --features ext-apps --test ext_apps_client_2026
       - name: 2026 client example (pairs with minimal-server)
         run: cargo build -p streamable-http-client
+      - name: Benchmark harness clippy (not in default-members)
+        run: cargo clippy -p turul-mcp-bench --bins -- -D warnings
       - name: Client-using examples (not in default-members)
         run: cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
       - name: Tasks extension (SEP-2663, opt-in feature)
