@@ -35,7 +35,11 @@ fn listen_request() -> lambda_http::Request {
         .unwrap()
 }
 
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn listen_is_refused_at_once_over_lambda() {
     let server = LambdaMcpServerBuilder::new()
         .name("listen-refused")

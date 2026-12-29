@@ -56,6 +56,11 @@ pub struct LambdaMcpHandler {
     /// CORS configuration (if enabled)
     #[cfg(feature = "cors")]
     cors_config: Option<CorsConfig>,
+
+    /// Where the server started; `None` for a handler constructed directly, which runs
+    /// wherever it is called.
+    #[cfg(feature = "protocol-2026-07-28")]
+    runtime: Option<crate::rt::ServerRuntime>,
 }
 
 impl LambdaMcpHandler {
@@ -117,6 +122,8 @@ impl LambdaMcpHandler {
             tool_registry: None,
             #[cfg(feature = "cors")]
             cors_config,
+            #[cfg(feature = "protocol-2026-07-28")]
+            runtime: None,
         }
     }
 
@@ -169,6 +176,8 @@ impl LambdaMcpHandler {
             tool_registry: None,
             #[cfg(feature = "cors")]
             cors_config: None,
+            #[cfg(feature = "protocol-2026-07-28")]
+            runtime: None,
         }
     }
 
@@ -248,6 +257,8 @@ impl LambdaMcpHandler {
             tool_registry: None,
             #[cfg(feature = "cors")]
             cors_config: None,
+            #[cfg(feature = "protocol-2026-07-28")]
+            runtime: None,
         }
     }
 
@@ -334,10 +345,23 @@ impl LambdaMcpHandler {
         }
     }
 
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn with_runtime(mut self, runtime: crate::rt::ServerRuntime) -> Self {
+        self.runtime = Some(runtime);
+        self
+    }
+
     /// Handles one Lambda HTTP request and returns the response to send back.
     ///
     /// Answers CORS preflights and custom routes itself; every other request is delegated to the MCP HTTP handler.
     pub async fn handle(&self, req: LambdaRequest) -> Result<LambdaResponse<LambdaBody>> {
+        #[cfg(feature = "protocol-2026-07-28")]
+        return crate::rt::InRuntime::new(self.runtime.clone(), self.answer(req)).await;
+        #[cfg(feature = "protocol-2025-11-25")]
+        self.answer(req).await
+    }
+
+    async fn answer(&self, req: LambdaRequest) -> Result<LambdaResponse<LambdaBody>> {
         let method = req.method().clone();
         let uri = req.uri().clone();
 
@@ -375,9 +399,9 @@ impl LambdaMcpHandler {
             match self.match_route(&path, stage.as_deref()) {
                 Ok(Some(route_handler)) => {
                     debug!("Custom route matched: {}", path);
-                    use http_body_util::BodyExt;
                     let (parts, body) = hyper_req.into_parts();
-                    let boxed_req = hyper::Request::from_parts(parts, body.boxed_unsync());
+                    let boxed_req =
+                        hyper::Request::from_parts(parts, crate::adapter::route_request_body(body));
                     let route_resp = route_handler.handle(boxed_req).await;
                     // `mut` is only needed when the `cors` feature injects headers below.
                     #[cfg_attr(not(feature = "cors"), allow(unused_mut))]
@@ -459,9 +483,26 @@ impl LambdaMcpHandler {
         &self,
         req: LambdaRequest,
     ) -> std::result::Result<
-        lambda_http::Response<
-            http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>,
-        >,
+        lambda_http::Response<crate::LambdaStreamingBody>,
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
+        #[cfg(feature = "protocol-2026-07-28")]
+        {
+            use http_body_util::BodyExt;
+            let runtime = self.runtime.clone();
+            let response =
+                crate::rt::InRuntime::new(runtime.clone(), self.answer_streaming(req)).await?;
+            Ok(response.map(|body| crate::rt::InRuntime::new(runtime, body).boxed_unsync()))
+        }
+        #[cfg(feature = "protocol-2025-11-25")]
+        self.answer_streaming(req).await
+    }
+
+    async fn answer_streaming(
+        &self,
+        req: LambdaRequest,
+    ) -> std::result::Result<
+        lambda_http::Response<crate::LambdaStreamingBody>,
         Box<dyn std::error::Error + Send + Sync>,
     > {
         let method = req.method().clone();
@@ -506,9 +547,9 @@ impl LambdaMcpHandler {
             match self.match_route(&path, stage.as_deref()) {
                 Ok(Some(route_handler)) => {
                     debug!("Custom route matched (streaming): {}", path);
-                    use http_body_util::BodyExt;
                     let (parts, body) = hyper_req.into_parts();
-                    let boxed_req = hyper::Request::from_parts(parts, body.boxed_unsync());
+                    let boxed_req =
+                        hyper::Request::from_parts(parts, crate::adapter::route_request_body(body));
                     // `mut` is only needed when the `cors` feature injects headers below.
                     #[cfg_attr(not(feature = "cors"), allow(unused_mut))]
                     let mut route_resp = route_handler.handle(boxed_req).await;
@@ -521,7 +562,7 @@ impl LambdaMcpHandler {
                         )
                         .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
                     }
-                    return Ok(route_resp);
+                    return Ok(crate::adapter::route_streaming_response(route_resp));
                 }
                 Ok(None) => {} // No match, continue to MCP handler
                 Err(e) => {
@@ -534,7 +575,7 @@ impl LambdaMcpHandler {
                         inject_cors_headers(&mut err_resp, cors_config, request_origin.as_deref())
                             .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
                     }
-                    return Ok(err_resp);
+                    return Ok(crate::adapter::route_streaming_response(err_resp));
                 }
             }
         }
@@ -595,7 +636,9 @@ impl LambdaMcpHandler {
         // 🚀 DELEGATION: Convert hyper response to Lambda streaming response (preserves streaming!)
         // `mut` is only needed when the `cors` feature injects headers below.
         #[cfg_attr(not(feature = "cors"), allow(unused_mut))]
-        let mut lambda_resp = crate::adapter::hyper_to_lambda_streaming(hyper_resp);
+        let mut lambda_resp = crate::adapter::route_body_response(
+            crate::adapter::hyper_to_lambda_streaming(hyper_resp),
+        );
 
         // Apply CORS headers if configured (Lambda-specific logic)
         #[cfg(feature = "cors")]
@@ -613,8 +656,7 @@ impl LambdaMcpHandler {
     fn convert_lambda_response_to_streaming(
         &self,
         lambda_response: LambdaResponse<LambdaBody>,
-    ) -> lambda_http::Response<http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>>
-    {
+    ) -> lambda_http::Response<crate::LambdaStreamingBody> {
         use bytes::Bytes;
         use http_body_util::{BodyExt, Full};
 
@@ -626,7 +668,7 @@ impl LambdaMcpHandler {
             _ => Bytes::new(),
         };
 
-        // Map error type from Infallible to hyper::Error
+        // The body cannot fail
         let streaming_body = Full::new(body_bytes)
             .map_err(|e: std::convert::Infallible| match e {})
             .boxed_unsync();
@@ -641,7 +683,11 @@ mod tests {
     use http::Request;
     use turul_mcp_session_storage::InMemorySessionStorage;
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_handler_creation() {
         let session_storage = Arc::new(InMemorySessionStorage::new());
         let stream_manager = Arc::new(StreamManager::new(session_storage.clone()));
@@ -667,7 +713,11 @@ mod tests {
         assert!(!handler.sse_enabled);
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_sse_enabled_with_handle_works() {
         let session_storage = Arc::new(InMemorySessionStorage::new());
         let stream_manager = Arc::new(StreamManager::new(session_storage.clone()));
@@ -708,7 +758,11 @@ mod tests {
     }
 
     /// Test that verifies StreamConfig is properly threaded through the delegation
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_stream_config_preservation() {
         let session_storage = Arc::new(InMemorySessionStorage::new());
         let dispatcher = JsonRpcDispatcher::new();
@@ -775,7 +829,11 @@ mod tests {
     }
 
     /// Test the full builder → server → handler chain with StreamConfig
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_full_builder_chain_stream_config() {
         use crate::LambdaMcpServerBuilder;
         use turul_mcp_session_storage::InMemorySessionStorage;
@@ -861,7 +919,11 @@ mod tests {
     /// This ensures we don't have runtime hangs or configuration conflicts
     ///
     /// Test 1: Non-streaming runtime + sse(false) - This should work (snapshot mode)
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_non_streaming_runtime_sse_false() {
         use crate::LambdaMcpServerBuilder;
         use turul_mcp_session_storage::InMemorySessionStorage;
@@ -901,7 +963,11 @@ mod tests {
     }
 
     /// Test 2: Non-streaming runtime + sse(true) - This should work (snapshot-based SSE)
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_non_streaming_runtime_sse_true() {
         use crate::LambdaMcpServerBuilder;
         use turul_mcp_session_storage::InMemorySessionStorage;
@@ -944,7 +1010,11 @@ mod tests {
     }
 
     /// Test 3: Streaming runtime + sse(false) - This should work (SSE disabled)
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_streaming_runtime_sse_false() {
         use crate::LambdaMcpServerBuilder;
         use turul_mcp_session_storage::InMemorySessionStorage;
@@ -984,7 +1054,11 @@ mod tests {
     }
 
     /// Test 4: Streaming runtime + sse(true) - This should work (real-time SSE streaming)
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_streaming_runtime_sse_true() {
         use crate::LambdaMcpServerBuilder;
         use turul_mcp_session_storage::InMemorySessionStorage;
@@ -1130,9 +1204,7 @@ mod tests {
     /// Helper: collect streaming response body into a string
     #[cfg(feature = "protocol-2025-11-25")]
     async fn collect_streaming_body(
-        response: lambda_http::Response<
-            http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>,
-        >,
+        response: lambda_http::Response<crate::LambdaStreamingBody>,
     ) -> (http::StatusCode, String) {
         use http_body_util::BodyExt;
         let status = response.status();
@@ -1155,9 +1227,7 @@ mod tests {
     /// Helper: extract session ID from a streaming response
     #[cfg(feature = "protocol-2025-11-25")]
     fn extract_session_id(
-        response: &lambda_http::Response<
-            http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>,
-        >,
+        response: &lambda_http::Response<crate::LambdaStreamingBody>,
     ) -> Option<String> {
         response
             .headers()
@@ -1183,7 +1253,11 @@ mod tests {
     // The initialize/initialized handshake and strict lifecycle exist only in
     // 2025-11-25; the 2026-07-28 stateless core has neither.
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_streaming_strict_handshake_succeeds() {
         let handler = build_strict_streaming_handler().await;
 
@@ -1269,7 +1343,11 @@ mod tests {
 
     /// Strict lifecycle rejects both tools/list and tools/call before notifications/initialized
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_streaming_strict_rejects_before_initialized() {
         let handler = build_strict_streaming_handler().await;
 
@@ -1354,7 +1432,11 @@ mod tests {
     // The initialize/initialized handshake is 2025-11-25 only; the 2026-07-28 stateless
     // core has no handshake and requires a per-request _meta on tools/list.
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_streaming_initialized_is_effective_immediately() {
         let handler = build_strict_streaming_handler().await;
 
@@ -1412,7 +1494,11 @@ mod tests {
 
     /// Lenient mode allows operations without notifications/initialized
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_streaming_lenient_mode_allows_without_initialized() {
         use crate::LambdaMcpServerBuilder;
         use turul_mcp_session_storage::InMemorySessionStorage;
@@ -1480,7 +1566,6 @@ mod tests {
         use super::*;
         use async_trait::async_trait;
         use bytes::Bytes;
-        use http_body_util::Full;
         use hyper::{Request as HyperRequest, Response as HyperResponse, StatusCode};
         use turul_http_mcp_server::middleware::MiddlewareStack;
         use turul_http_mcp_server::{
@@ -1495,15 +1580,10 @@ mod tests {
         #[async_trait]
         impl RouteHandler for StubRoute {
             async fn handle(&self, _req: HyperRequest<RouteBody>) -> HyperResponse<RouteBody> {
-                use http_body_util::BodyExt;
                 HyperResponse::builder()
                     .status(self.status)
                     .header("Content-Type", "application/json")
-                    .body(
-                        Full::new(Bytes::from(self.body))
-                            .map_err(|never| match never {})
-                            .boxed_unsync(),
-                    )
+                    .body(turul_http_mcp_server::route_body(Bytes::from(self.body)))
                     .unwrap()
             }
         }
@@ -1552,7 +1632,6 @@ mod tests {
         #[async_trait]
         impl RouteHandler for CorsOwningRoute {
             async fn handle(&self, req: HyperRequest<RouteBody>) -> HyperResponse<RouteBody> {
-                use http_body_util::BodyExt;
                 let status = if req.method() == hyper::Method::OPTIONS {
                     StatusCode::NO_CONTENT
                 } else {
@@ -1566,11 +1645,7 @@ mod tests {
                         "Content-Type, If-None-Match",
                     )
                     .header("Access-Control-Expose-Headers", "ETag")
-                    .body(
-                        Full::new(Bytes::new())
-                            .map_err(|never| match never {})
-                            .boxed_unsync(),
-                    )
+                    .body(turul_http_mcp_server::route_body(""))
                     .unwrap()
             }
         }
@@ -1646,7 +1721,11 @@ mod tests {
             handler_with_route_and_cors(Arc::new(registry), Some(CorsConfig::default()))
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn route_matches_behind_an_api_gateway_stage_rest_and_http_api() {
             let handler = card_route_handler();
             for version in ["rest", "http"] {
@@ -1662,7 +1741,11 @@ mod tests {
             }
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn route_matches_behind_an_api_gateway_stage_only_for_that_stage() {
             let handler = card_route_handler();
             // A different first segment is not the stage: no route matches, and
@@ -1766,7 +1849,11 @@ mod tests {
         /// A custom-route request never reads shared tool state;
         /// a request bound for MCP still does.
         #[cfg(feature = "dynamic-tools")]
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn a_route_request_skips_the_dynamic_tools_check() {
             let state = Arc::new(CountingState {
                 inner: turul_mcp_server_state_storage::InMemoryServerStateStorage::new(),
@@ -1809,7 +1896,11 @@ mod tests {
             );
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn a_route_that_sets_cors_keeps_it_and_answers_its_preflight() {
             let handler = cors_owning_handler();
             for method in ["GET", "OPTIONS"] {
@@ -1841,7 +1932,11 @@ mod tests {
             assert_ne!(other.headers()["access-control-expose-headers"], "ETag");
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn streaming_custom_route_match_injects_cors() {
             let mut registry = RouteRegistry::new();
             registry.add_route(
@@ -1871,7 +1966,11 @@ mod tests {
             );
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn streaming_route_validation_error_injects_cors() {
             // Empty registry + path-traversal path → validation error branch.
             let registry = Arc::new({
@@ -1901,7 +2000,11 @@ mod tests {
             );
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn streaming_custom_route_without_cors_config_returns_untouched() {
             // Sanity: without `.with_cors()`, the route response must NOT
             // gain CORS headers (regression guard so we never inject
@@ -1979,7 +2082,11 @@ mod tests {
             }
         }
 
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn streaming_401_challenge_has_cors_and_exposes_www_authenticate() {
             let session_storage = Arc::new(InMemorySessionStorage::new());
             let stream_manager = Arc::new(StreamManager::new(session_storage.clone()));

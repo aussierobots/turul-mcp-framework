@@ -34,7 +34,8 @@ impl EchoTool {
     }
 }
 
-#[tokio::main]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::main)]
+#[cfg_attr(feature = "protocol-2026-07-28", turul_rt::main(backend = "tokio"))]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize tracing with RUST_LOG environment variable
     tracing_subscriber::fmt()

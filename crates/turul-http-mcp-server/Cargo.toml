@@ -14,7 +14,7 @@ categories = ["network-programming"]
 
 [features]
 default = ["sse", "protocol-2026-07-28"]
-protocol-2025-11-25 = ["turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25"]
+protocol-2025-11-25 = ["dep:hyper-util", "turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25"]
 protocol-2026-07-28 = ["turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "dep:turul-mcp-ext-tasks", "dep:turul-http", "dep:turul-rt-core"]
 sse = []          # Server-Sent Events support
 
@@ -39,7 +39,7 @@ async-stream.workspace = true
 # HTTP server dependencies
 tokio.workspace = true
 hyper.workspace = true
-hyper-util.workspace = true
+hyper-util = { workspace = true, optional = true }
 tokio-stream.workspace = true
 http.workspace = true
 http-body-util.workspace = true

@@ -58,7 +58,11 @@ async fn lambda_registered_methods() -> BTreeSet<String> {
 }
 
 /// The two builders must register an identical method set for the active lane.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_and_local_register_identical_method_sets() {
     let local = local_registered_methods();
     let lambda = lambda_registered_methods().await;

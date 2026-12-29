@@ -15,7 +15,7 @@ use turul_mcp_aws_lambda::LambdaMcpServerBuilder;
 use turul_mcp_ext_skills::{SkillEntry, SkillName, SkillPath};
 use turul_mcp_server::ext_skills::SkillCatalog;
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())

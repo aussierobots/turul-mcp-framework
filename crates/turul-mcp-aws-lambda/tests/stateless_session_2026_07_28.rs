@@ -134,7 +134,11 @@ fn response_json(response: &lambda_http::Response<lambda_http::Body>) -> serde_j
 
 /// A middleware-authenticated tools/call over the buffered Lambda transport
 /// receives a per-request session carrying the injected state.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn tool_receives_session_with_middleware_state_over_lambda_handle() {
     let handler = build_handler().await;
     let response = handler.handle(whoami_request()).await.expect("handle");
@@ -179,7 +183,11 @@ impl WorkerTool {
 
 /// A Lambda handler with a persistent backend configured never uses it: not on
 /// cold start, not for a buffered request and not for a streamed one.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn buffered_and_streaming_requests_call_no_storage() {
     let storage = Arc::new(RecordingStorage::default());
     let server = LambdaMcpServerBuilder::new()
@@ -272,7 +280,11 @@ impl McpMiddleware for BlockingMiddleware {
 
 /// A middleware rejection short-circuits dispatch and surfaces as a JSON-RPC
 /// error (-32001 Unauthenticated) over the buffered Lambda transport.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn middleware_error_short_circuits_over_lambda_handle() {
     let server = LambdaMcpServerBuilder::new()
         .name("stateless-session-test")
@@ -305,7 +317,11 @@ async fn middleware_error_short_circuits_over_lambda_handle() {
 /// The buffered Lambda lane enforces 2026-07-28 Server Validation: a request
 /// missing the MCP-Protocol-Version header is rejected with HTTP 400 and
 /// JSON-RPC -32020 (HeaderMismatch), not silently dispatched.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn missing_protocol_version_header_rejected_over_lambda_handle() {
     let handler = build_handler().await;
 

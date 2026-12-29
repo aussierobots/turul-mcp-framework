@@ -10,13 +10,15 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+#[cfg(any(feature = "protocol-2025-11-25", feature = "dynamic-tools"))]
+use tracing::info;
 #[cfg(any(
     feature = "protocol-2025-11-25",
     feature = "dynamic-tools",
     feature = "ext-tasks"
 ))]
 use tracing::warn;
-use tracing::{debug, error, info};
+use tracing::{debug, error};
 
 use crate::handlers::McpHandler;
 use crate::handlers::extract_request_meta_extra;
@@ -647,11 +649,11 @@ impl McpServer {
     }
 
     /// Starts what runs beside the requests and returns the HTTP server, not yet serving.
-    #[cfg(feature = "http")]
-    pub(crate) async fn prepare(
-        &self,
-        #[cfg(feature = "protocol-2026-07-28")] scope: &turul_rt_core::TaskScope,
-    ) -> turul_http_mcp_server::HttpMcpServer {
+    /// Starts, on `scope`, the work an extension runs beside requests. For a transport that
+    /// hosts the handlers itself, such as the Lambda one.
+    #[cfg(feature = "protocol-2026-07-28")]
+    #[doc(hidden)]
+    pub fn start_workers(&self, scope: &turul_rt_core::TaskScope) {
         #[cfg(feature = "ext-tasks")]
         if let Some(runtime) = &self.ext_tasks_runtime {
             runtime.run_on(scope.handle());
@@ -659,6 +661,17 @@ impl McpServer {
                 scope.spawn(Arc::clone(runtime).sweep(policy, interval));
             }
         }
+        #[cfg(not(feature = "ext-tasks"))]
+        let _ = scope;
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) async fn prepare(
+        &self,
+        #[cfg(feature = "protocol-2026-07-28")] scope: &turul_rt_core::TaskScope,
+    ) -> turul_http_mcp_server::HttpMcpServer {
+        #[cfg(feature = "protocol-2026-07-28")]
+        self.start_workers(scope);
 
         // Start session cleanup task
         #[cfg(feature = "protocol-2025-11-25")]

@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **A Lambda server runs inside a `turul-rt` runtime** (2026-07-28). Use
+  `#[turul_rt::main(backend = "tokio")]`; `handler()` returns an error outside one.
+  The body of a streamed response is `LambdaStreamingBody`, whose error is
+  `turul_http::BodyError`, so that a custom route can stream its own body.
 - **The 2026-07-28 build has no built-in rate limiter.** `RateLimitConfig` and
   `SecurityMiddleware::{with_rate_limiting, without_rate_limiting, cleanup}` are
   compiled on 2025-11-25 only.

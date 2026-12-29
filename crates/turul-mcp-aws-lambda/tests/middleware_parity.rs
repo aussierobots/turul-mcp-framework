@@ -82,7 +82,11 @@ impl McpMiddleware for BlockingMiddleware {
     }
 }
 
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn test_lambda_handler_executes_middleware() {
     // Setup storage and session
     let storage: Arc<BoxedSessionStorage> = Arc::new(InMemorySessionStorage::new());
@@ -155,7 +159,11 @@ async fn test_lambda_handler_executes_middleware() {
     assert_eq!(response.status(), 200);
 }
 
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn test_lambda_middleware_error_short_circuits() {
     // Setup storage
     let storage: Arc<BoxedSessionStorage> = Arc::new(InMemorySessionStorage::new());
@@ -233,7 +241,11 @@ async fn test_lambda_middleware_error_short_circuits() {
     );
 }
 
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn test_lambda_middleware_parity_with_http() {
     // This test documents that Lambda uses the same middleware infrastructure as HTTP.
     // Both transports delegate to handlers that call run_middleware_and_dispatch.

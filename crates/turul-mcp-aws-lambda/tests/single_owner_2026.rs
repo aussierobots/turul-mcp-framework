@@ -48,7 +48,7 @@ async fn call(
     let req = req
         .body(LambdaBody::from(serde_json::to_string(&body).unwrap()))
         .unwrap();
-    let resp: lambda_http::Response<UnsyncBoxBody<Bytes, hyper::Error>> = handler
+    let resp: lambda_http::Response<UnsyncBoxBody<Bytes, turul_http::BodyError>> = handler
         .handle_streaming(req)
         .await
         .expect("handle_streaming");
@@ -67,7 +67,11 @@ fn resource(uri: &str) -> turul_mcp_builders::resource::DynamicResource {
 /// For one configuration, Lambda's `server/discover`
 /// capabilities equal the owner's, except `resources.subscribe`, which Lambda
 /// cannot serve and therefore does not advertise.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_discover_matches_server() {
     let core = McpServer::builder()
         .name("parity")
@@ -98,7 +102,11 @@ async fn lambda_discover_matches_server() {
 
 /// Lambda `resources/read` enforces the owner's read policy — a
 /// URI the auto policy blocks is refused, as on the HTTP server.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_read_enforces_server_policy() {
     let lambda = LambdaMcpServerBuilder::new()
         .name("policy")
@@ -130,7 +138,11 @@ async fn lambda_read_enforces_server_policy() {
 }
 
 /// An invalid resource URI fails `build()` on Lambda, as on the server.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_invalid_resource_uri_fails_build() {
     let built = LambdaMcpServerBuilder::new()
         .name("invalid")
@@ -145,7 +157,11 @@ async fn lambda_invalid_resource_uri_fails_build() {
 
 /// Tasks on Lambda is deferred, so Lambda never advertises it —
 /// the builder offers no Tasks wiring, and discover carries no Tasks entry.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_does_not_advertise_tasks() {
     let builder_src = include_str!("../src/builder.rs");
     let manifest = include_str!("../Cargo.toml");
@@ -223,7 +239,11 @@ fn no_parallel_registration() {
 /// Skills reach Lambda through the owner with no Lambda
 /// skills code — discover, list, get (unknown = -32602) and digest-exact reads.
 #[cfg(feature = "ext-skills")]
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_serves_skills_through_the_owner() {
     use turul_mcp_ext_skills::{SkillEntry, SkillFile, SkillName, SkillPath, SkillResource};
     use turul_mcp_server::ext_skills::SkillCatalog;
@@ -260,7 +280,7 @@ async fn lambda_serves_skills_through_the_owner() {
     let d = call(&lambda, "server/discover", None, json!({})).await;
     assert_eq!(
         d["result"]["capabilities"]["extensions"]["io.modelcontextprotocol/skills"],
-        json!({}),
+        json!({ "directoryRead": true }),
         "{d}"
     );
     assert!(d["result"]["capabilities"]["resources"].is_object(), "{d}");
@@ -302,7 +322,11 @@ async fn lambda_serves_skills_through_the_owner() {
 
 /// On Lambda, a blocklisted skill file fails build, naming it.
 #[cfg(feature = "ext-skills")]
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn lambda_q10_blocklisted_skill_file_refused_at_build() {
     use turul_mcp_ext_skills::{SkillEntry, SkillFile, SkillName, SkillPath};
     use turul_mcp_server::ext_skills::SkillCatalog;

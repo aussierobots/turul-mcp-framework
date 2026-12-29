@@ -117,13 +117,51 @@ pub fn lambda_to_hyper_request(
     Ok(hyper_req)
 }
 
+/// The request body a custom route receives.
+pub(crate) fn route_request_body<B>(body: B) -> turul_http_mcp_server::RouteBody
+where
+    B: http_body::Body<Data = Bytes, Error = hyper::Error> + Send + 'static,
+{
+    #[cfg(feature = "protocol-2025-11-25")]
+    return body.boxed_unsync();
+    #[cfg(feature = "protocol-2026-07-28")]
+    return turul_http::Body::wrap(body.map_err(|e| turul_http::BodyError::Source(Box::new(e))));
+}
+
+/// A custom route's response, as a streamed response.
+pub(crate) fn route_streaming_response(
+    response: HyperResponse<turul_http_mcp_server::RouteBody>,
+) -> lambda_http::Response<crate::LambdaStreamingBody> {
+    #[cfg(feature = "protocol-2025-11-25")]
+    return response;
+    #[cfg(feature = "protocol-2026-07-28")]
+    return response.map(BodyExt::boxed_unsync);
+}
+
+/// The MCP handler's response, with the body type of a streamed response.
+pub(crate) fn route_body_response(
+    response: HyperResponse<UnifiedMcpBody>,
+) -> lambda_http::Response<crate::LambdaStreamingBody> {
+    #[cfg(feature = "protocol-2025-11-25")]
+    return response;
+    #[cfg(feature = "protocol-2026-07-28")]
+    return response.map(|body| {
+        body.map_err(|e| turul_http::BodyError::Source(Box::new(e)))
+            .boxed_unsync()
+    });
+}
+
 /// Convert `hyper::Response<UnifiedMcpBody>` to `lambda_http::Response<LambdaBody>`
 ///
 /// This collects the streaming body into a LambdaBody for non-streaming responses.
 /// Used by the handle() method which returns snapshot responses.
-pub async fn hyper_to_lambda_response(
-    hyper_resp: HyperResponse<UnifiedMcpBody>,
-) -> Result<LambdaResponse<LambdaBody>> {
+pub async fn hyper_to_lambda_response<B>(
+    hyper_resp: HyperResponse<B>,
+) -> Result<LambdaResponse<LambdaBody>>
+where
+    B: http_body::Body<Data = Bytes>,
+    B::Error: std::fmt::Display,
+{
     let (parts, body) = hyper_resp.into_parts();
 
     // Collect the body into bytes
@@ -526,7 +564,11 @@ mod tests {
         assert_eq!(hyper_req.uri().path(), "/binary");
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_hyper_to_lambda_response_conversion() {
         // Create a test hyper response
         let json_body = r#"{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}"#;
@@ -561,7 +603,11 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_hyper_to_lambda_empty_response() {
         let empty_body = Full::new(Bytes::new());
         let boxed_body = empty_body.map_err(|never| match never {}).boxed_unsync();
@@ -608,7 +654,11 @@ mod tests {
         // Body should be preserved as UnifiedMcpBody for streaming
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_mcp_headers_extraction() {
         use http::{HeaderValue, Request};
 
@@ -643,7 +693,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_mcp_headers_injection() {
         use lambda_http::Body;
 

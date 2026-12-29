@@ -120,7 +120,6 @@ use tracing::{debug, error, info};
 use turul_http_mcp_server::middleware::{
     DispatcherResult, McpMiddleware, MiddlewareError, RequestContext, SessionInjection,
 };
-use turul_mcp_server::prelude::*;
 
 /// Authentication middleware that validates X-API-Key header
 struct AuthMiddleware {
@@ -273,7 +272,7 @@ async fn create_lambda_mcp_handler() -> Result<turul_mcp_aws_lambda::LambdaMcpHa
 }
 
 /// Main Lambda entry point
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Error> {
     init_logging();
 
