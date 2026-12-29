@@ -11,6 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Breaking
 
+- **The 2026-07-28 server runs on `turul-rt` and `turul-http`.** `McpServer::{run,
+  run_http, run_with_sse_access}` and the builder's `bind_address` and `listener`
+  are compiled on 2025-11-25 only. Bind a `turul_rt::net::TcpListener` and call
+  `server.serve(listener)`, which returns a `RunningMcpServer` with `failed()` and
+  `shutdown()`; an application with its own HTTP server calls `start()` and hosts
+  its `handler()`. Custom routes take and return `RouteBody` (`turul_http::Body`);
+  `route_body` builds one.
 - **A Lambda server runs inside a `turul-rt` runtime** (2026-07-28). Use
   `#[turul_rt::main(backend = "tokio")]`; `handler()` returns an error outside one.
   The body of a streamed response is `LambdaStreamingBody`, whose error is

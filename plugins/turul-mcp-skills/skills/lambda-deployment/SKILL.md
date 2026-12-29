@@ -67,7 +67,7 @@ async fn lambda_handler(req: Request) -> Result<lambda_http::Response<Body>, Err
     handler.handle(req).await.map_err(|e| Error::from(e.to_string()))
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Error> {
     run(service_fn(lambda_handler)).await
 }

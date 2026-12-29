@@ -45,7 +45,9 @@ let server = McpServer::builder()
     .tool(Calculator { a: 0.0, b: 0.0 })           // → tools/call
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8000".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 **Total Development Time: 90 seconds** ⚡

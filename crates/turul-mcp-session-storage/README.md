@@ -36,6 +36,7 @@ Add this to your `Cargo.toml`:
 [dependencies]
 turul-mcp-session-storage = { version = "0.4", features = ["sqlite"] }
 turul-mcp-server = "0.4"
+turul-rt = { version = "0.3", features = ["tokio"] }
 ```
 
 ### In-Memory (Development)
@@ -45,7 +46,7 @@ use turul_mcp_server::McpServer;
 use turul_mcp_session_storage::InMemorySessionStorage;
 use std::sync::Arc;
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // In-memory storage (default)
     let storage = Arc::new(InMemorySessionStorage::new());
@@ -55,9 +56,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(/* your tools */)
         .build()?;
         
-    server.run().await?;
-        
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8000".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 

@@ -48,17 +48,17 @@ async fn add(
     Ok(a + b)
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool_fn(add) // Use original function name
-        .bind_address("127.0.0.1:8641".parse()?)
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -96,17 +96,17 @@ impl Calculator {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool(Calculator { a: 0.0, b: 0.0 })
-        .bind_address("127.0.0.1:8641".parse()?)  // Default port
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -117,7 +117,7 @@ use turul_mcp_server::prelude::*;
 use turul_mcp_server::ToolBuilder;
 use serde_json::json;
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let calculator = ToolBuilder::new("calculator")
         .description("Add two numbers")
@@ -139,11 +139,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("calculator-server")
         .version("1.0.0")
         .tool(calculator)
-        .bind_address("127.0.0.1:8641".parse()?)  // Default port
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -209,14 +209,13 @@ async fn get_user_profile(user_id: String) -> McpResult<Vec<ResourceContent>> {
     )])
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("resource-server")
         .version("1.0.0")
         .resource_fn(get_config)       // Static resource
         .resource_fn(get_user_profile) // Template: file:///users/{user_id}.json
-        .bind_address("127.0.0.1:8641".parse()?)  // Default port
         .build()?;
 
     // Framework automatically:
@@ -224,8 +223,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // - Registers appropriate resource handlers
     // - Extracts template variables from requests
     // - Maps them to function parameters
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -277,11 +277,12 @@ let server = McpServer::builder()
     .name("postgres-server")
     .version("1.0.0")
     .with_session_storage(storage)
-    .bind_address("127.0.0.1:8080".parse()?)
     // Add your tools here: .tool(your_tool)
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### Session Context in Tools
@@ -348,11 +349,12 @@ use turul_mcp_server::prelude::*;
 let server = McpServer::builder()
     .name("my-server")
     .version("1.0.0")
-    .bind_address("127.0.0.1:8080".parse()?)  // Custom bind address
     // Add your tools here: .tool(your_tool)
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### Production Configuration
@@ -367,12 +369,13 @@ let storage = Arc::new(PostgresSessionStorage::new().await?);
 let server = McpServer::builder()
     .name("production-server")
     .version("1.0.0")
-    .bind_address("0.0.0.0:3000".parse()?)
     .with_session_storage(storage)
     // Add your tools here: .tool(your_tool)
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("0.0.0.0:3000".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ## Protocol Compliance
@@ -475,6 +478,7 @@ See `turul-mcp-task-storage` for backend options and the task storage trait.
 ```toml
 [dependencies]
 turul-mcp-server = { version = "0.4", features = ["sqlite", "postgres"] }
+turul-rt = { version = "0.3", features = ["tokio"] }
 ```
 
 - `default` - All features enabled
