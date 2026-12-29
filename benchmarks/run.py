@@ -148,7 +148,7 @@ def finish(process, rate, seconds, what):
             "p99_us": out["latencyPercentiles"]["p99"] * 1e6}
 
 
-def load(bins, operation, rate, warm, seconds):
+def load(bins, operation, rate, warm, seconds, searching=False):
     """A fresh server, a warm-up, then the operation and the status probe side by side."""
     request, name, _ = OPERATIONS[operation]
     with server(bins) as (url, pid):
@@ -174,7 +174,7 @@ def load(bins, operation, rate, warm, seconds):
     row |= {"cpu_us_per_op": used / (row["count"] + probed["count"]), "server_cpus_used": used / elapsed / 1e6,
             "probe_p50_us": probed["p50_us"], "probe_p99_us": probed["p99_us"]}
     for what, got, wanted in [(operation, row, rate), ("probe", probed, PROBE_RATE)]:
-        if got["achieved_per_s"] < 0.99 * wanted:
+        if not searching and got["achieved_per_s"] < 0.99 * wanted:
             sys.exit(f"{what}: {got['achieved_per_s']:.0f} a second of {wanted}; this is not a baseline")
     return row
 
@@ -185,14 +185,16 @@ def calibrate(bins, rates_file):
         rate = 2000
         found = {}
         for label, share in SHARES.items():
-            # Three steps settle it: the cost of a request falls as the load rises.
-            for _ in range(3):
-                row = load(bins, operation, rate, 0.5, 2)
-                rate = max(100, round(rate * share * WORKERS / row["server_cpus_used"], -2))
-                rate = int(rate)
+            # The cost of a request changes with the load, for a stream upwards, so a full step
+            # would overshoot. Four damped ones settle it.
+            for _ in range(4):
+                row = load(bins, operation, rate, 0.5, 2, searching=True)
+                step = (share * WORKERS / row["server_cpus_used"]) ** 0.7
+                rate = max(100, int(round(rate * step, -2)))
+            row = load(bins, operation, rate, 0.5, 2)
+            print(f"{operation} {rate}: {row['server_cpus_used'] / WORKERS:.0%}", file=sys.stderr)
             found[label] = rate
         rates[operation] = found
-        print(operation, found, file=sys.stderr)
     pathlib.Path(rates_file).write_text(json.dumps(rates, indent=2) + "\n")
 
 
