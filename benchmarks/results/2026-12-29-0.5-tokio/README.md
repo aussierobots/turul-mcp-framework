@@ -30,7 +30,11 @@ marked. The client of `client-call` is on Tokio and reqwest in all three.
 
 ## Read with these
 
-- **Task creation is slower on Tokio**: p50 up 45% and 68%, processor time up 19%.
+- **Task creation was slower on Tokio** in these runs: p50 up 45% and 68%, processor
+  time up 19%. Each creation was spawned and joined so that it survives a client that
+  leaves. It now runs where it is awaited and is spawned only if dropped, and measures
+  311.7 and 723.9 us p50, 21.05 and 20.97 us of processor time (medians of 3 runs),
+  level with the baseline. The task rows of the table are from before that.
 - **The native backend does not keep up** with two of Tokio's rates: streamed calls
   at 70% load (2.3% short, p50 90 ms, processor time up 37%) and task creation at
   70% load (0.9% short).

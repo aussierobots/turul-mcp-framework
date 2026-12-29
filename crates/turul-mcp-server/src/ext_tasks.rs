@@ -26,14 +26,19 @@
 //! mutually-untrusting callers must configure OAuth.
 
 use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use turul_rt_core::{JoinHandle, ScopeHandle};
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use futures::future::{BoxFuture, FutureExt};
 use futures::stream::FuturesUnordered;
 use serde_json::Value;
 use tracing::{debug, warn};
@@ -128,6 +133,37 @@ fn owner_from_session(session: &Option<SessionContext>) -> Option<String> {
 }
 
 /// A task's worker on this instance.
+/// Runs a future where it is awaited, and on `scope` if the caller is dropped before
+/// it finishes. A spawn and a join for every call would cost as much as the call's own
+/// work, and only a caller that leaves needs one. The future must not panic.
+struct FinishIfDropped<T: Send + 'static> {
+    future: Option<BoxFuture<'static, T>>,
+    scope: ScopeHandle,
+}
+
+impl<T: Send + 'static> Future for FinishIfDropped<T> {
+    type Output = T;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let Some(future) = self.future.as_mut() else {
+            return Poll::Pending;
+        };
+        let out = ready!(future.as_mut().poll(cx));
+        self.future = None;
+        Poll::Ready(out)
+    }
+}
+
+impl<T: Send + 'static> Drop for FinishIfDropped<T> {
+    fn drop(&mut self) {
+        if let Some(future) = self.future.take() {
+            drop(self.scope.spawn(async move {
+                future.await;
+            }));
+        }
+    }
+}
+
 struct Worker {
     handle: JoinHandle<()>,
     /// Who may read the task.
@@ -413,10 +449,20 @@ impl ExtTasksRuntime {
             .scope
             .get()
             .ok_or_else(|| McpError::configuration("tasks run once the server has started"))?;
-        scope
-            .spawn(async move { runtime.create(tool, args, session).await })
-            .await
-            .map_err(|e| McpError::ToolExecutionError(format!("task creation: {e}")))?
+        let create = AssertUnwindSafe(runtime.create(tool, args, session))
+            .catch_unwind()
+            .map(|created| {
+                created.unwrap_or_else(|_| {
+                    Err(McpError::ToolExecutionError(
+                        "task creation panicked".to_string(),
+                    ))
+                })
+            });
+        FinishIfDropped {
+            future: Some(create.boxed()),
+            scope: scope.clone(),
+        }
+        .await
     }
 
     async fn create(
