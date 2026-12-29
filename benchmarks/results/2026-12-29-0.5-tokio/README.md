@@ -44,8 +44,8 @@ marked. The client of `client-call` is on Tokio and reqwest in all three.
   926 us and 95 us of processor time, against 961 us and 102 us on Tokio. Native
   without it gave p50 89 ms, 136 us and 2.1% short. Plain calls and task creation
   changed little. Status requests beside streamed calls stayed slower than on Tokio
-  (p99 518 to 651 us against about 210 us). It is a runtime setting, off by default;
-  no run here uses it elsewhere in these results.
+  (p99 518 to 651 us against about 210 us). It is a runtime setting, off by default, and no other
+  run in these results uses it.
 - **`resources-read` no longer leaks**, so its p99 is now comparable and is far
   below the baseline's.
 - Status requests beside the load are answered sooner on native (p99 20% to 30%
