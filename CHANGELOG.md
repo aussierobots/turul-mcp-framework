@@ -39,6 +39,11 @@ because their pins move and for the fixes below. `turul-mcp-client` 0.4.23 → 0
 
 ### Fixed
 
+- **`resources/read` no longer keeps an entry for every request** (2026-07-28).
+  The built-in rate limiter filed each request under its session id, and every
+  2026-07-28 request has one of its own: memory grew by about 200 bytes per read,
+  and no request was ever refused. It now counts on 2025-11-25 only. To limit
+  requests on 2026-07-28, use middleware keyed by the authenticated caller.
 - **Streamed replies no longer stall for 40 ms.** The HTTP server sets
   `TCP_NODELAY`. Without it, a later event of a reply waited for the client's
   delayed acknowledgement of an earlier one: 64 connections got about 1,550
