@@ -42,6 +42,9 @@ pub struct StreamManager {
     /// The last event id assigned; ids are per instance and never stored.
     #[cfg(feature = "protocol-2026-07-28")]
     last_event_id: std::sync::atomic::AtomicU64,
+    /// Cancelled when the server shuts down; every `subscriptions/listen` stream then ends.
+    #[cfg(feature = "protocol-2026-07-28")]
+    closing: turul_rt_core::CancellationToken,
 }
 
 /// Configuration for stream management
@@ -147,6 +150,8 @@ impl StreamManager {
         let instance_id = Uuid::now_v7().as_simple().to_string();
         debug!("Creating StreamManager instance: {}", instance_id);
         Self {
+            #[cfg(feature = "protocol-2026-07-28")]
+            closing: turul_rt_core::CancellationToken::new(),
             storage,
             connections: Arc::new(RwLock::new(HashMap::new())),
             subscriptions: Arc::new(RwLock::new(HashMap::new())),
@@ -352,6 +357,18 @@ impl StreamManager {
     /// Register a streaming connection to receive events for a session (public API for POST streaming)
     ///
     /// On 2025-11-25 the session must exist in storage. On 2026-07-28
+    /// Ends every `subscriptions/listen` stream, open now or opened later, with its result.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn close_listen_streams(&self) {
+        self.closing.cancel();
+    }
+
+    /// Resolves once [`close_listen_streams`](Self::close_listen_streams) has been called.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn listen_streams_closing(&self) -> turul_rt_core::CancelledFuture {
+        self.closing.cancelled()
+    }
+
     /// `session_id` names one request's stream and registration always succeeds.
     pub async fn register_streaming_connection(
         &self,

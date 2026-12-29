@@ -1832,6 +1832,20 @@ impl StreamableHttpHandler {
         // The subscription id is the JSON-RPC id of the listen request, a string or a number.
         let subscription_id = serde_json::json!(request.id);
 
+        // The result that closes the subscription when the server does.
+        let result = turul_mcp_protocol::subscriptions::SubscriptionsListenResultResponse {
+            jsonrpc: "2.0".to_string(),
+            id: subscription_id.clone(),
+            result: turul_mcp_protocol::subscriptions::SubscriptionsListenResult::new(
+                request.id.clone(),
+            ),
+        };
+        let closing_frame = format!(
+            "event: message\ndata: {}\n\n",
+            serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string())
+        );
+        let closing = self.stream_manager.listen_streams_closing();
+
         // Acknowledgement — wire-complete JSON-RPC notification, first frame.
         let mut ack_params = std::collections::HashMap::new();
         let mut honored_value = serde_json::to_value(&honored).unwrap_or_default();
@@ -1918,7 +1932,11 @@ impl StreamableHttpHandler {
         let ack_stream = tokio_stream::once(Ok::<_, hyper::Error>(http_body::Frame::data(
             Bytes::from(ack_frame),
         )));
-        let body = StreamBody::new(ack_stream.chain(live));
+        let live = futures::StreamExt::take_until(live, closing);
+        let result_stream = tokio_stream::once(Ok::<_, hyper::Error>(http_body::Frame::data(
+            Bytes::from(closing_frame),
+        )));
+        let body = StreamBody::new(ack_stream.chain(live).chain(result_stream));
 
         Response::builder()
             .status(StatusCode::OK)

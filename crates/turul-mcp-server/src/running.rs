@@ -96,8 +96,10 @@ impl RunningMcpServer {
         }
     }
 
-    /// Stops accepting connections and gives requests in flight 30 s to finish.
+    /// Ends every `subscriptions/listen` stream with its result, stops accepting connections
+    /// and gives requests in flight 30 s to finish.
     pub async fn shutdown(mut self) {
+        self.handler.stream_manager().close_listen_streams();
         if let Some(http) = self.http.take() {
             http.shutdown(self.grace).await;
         }

@@ -200,12 +200,76 @@ async fn a_task_runs_after_its_request_and_is_read_back() {
     assert!(task.result.expect("a result").to_string().contains("done"));
     server.shutdown().await;
 }
+async fn shutdown_ends_a_listen_stream_with_its_result() {
+    let (server, url) = serve().await;
+    let mut listening = client(async move {
+        reqwest::Client::new()
+            .post(url)
+            .header("Accept", "application/json, text/event-stream")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "subscriptions/listen")
+            .json(&json!({
+                "jsonrpc": "2.0", "id": 7, "method": "subscriptions/listen",
+                "params": { "notifications": {}, "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                } }
+            }))
+            .send()
+            .await
+            .unwrap()
+    })
+    .await;
+    assert_eq!(listening.status().as_u16(), 200);
+    let (mut listening, ack) = client(async move {
+        let ack = listening.chunk().await.unwrap().unwrap();
+        (listening, ack)
+    })
+    .await;
+    assert!(String::from_utf8_lossy(&ack).contains("subscriptions/acknowledged"));
+
+    let rest = client(async move {
+        let mut text = String::new();
+        while let Some(chunk) = listening.chunk().await.unwrap() {
+            text.push_str(&String::from_utf8_lossy(&chunk));
+        }
+        text
+    });
+    let started = std::time::Instant::now();
+    server.shutdown().await;
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "an open listen stream held shutdown for {:?}",
+        started.elapsed()
+    );
+
+    let rest = rest.await;
+    let last = rest
+        .lines()
+        .rev()
+        .find_map(|l| l.strip_prefix("data: "))
+        .expect("a message after the acknowledgement");
+    let last: Value = serde_json::from_str(last).unwrap();
+    assert_eq!(last["id"], json!(7), "{rest}");
+    assert_eq!(last["result"]["resultType"], "complete", "{rest}");
+    assert_eq!(
+        last["result"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        json!(7),
+        "{rest}"
+    );
+}
 
 mod on_tokio {
     #[cfg(feature = "ext-tasks")]
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
     async fn a_task_runs_after_its_request_and_is_read_back() {
         super::a_task_runs_after_its_request_and_is_read_back().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn shutdown_ends_a_listen_stream_with_its_result() {
+        super::shutdown_ends_a_listen_stream_with_its_result().await;
     }
 
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
@@ -229,6 +293,11 @@ mod on_native {
     #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
     async fn a_task_runs_after_its_request_and_is_read_back() {
         super::a_task_runs_after_its_request_and_is_read_back().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn shutdown_ends_a_listen_stream_with_its_result() {
+        super::shutdown_ends_a_listen_stream_with_its_result().await;
     }
 
     #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
