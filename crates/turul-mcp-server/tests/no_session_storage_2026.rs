@@ -753,6 +753,79 @@ async fn a_disconnected_listener_is_removed_without_a_broadcast() {
     assert_no_calls(storage, "listen and disconnect");
 }
 
+/// A subscriber that stops reading and never leaves is released by the user timeout the
+/// application set on its listener. Linux only, as the option is.
+#[cfg(target_os = "linux")]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
+async fn a_subscriber_that_stops_reading_is_released_by_the_listeners_user_timeout() {
+    let options = turul_rt::net::TcpOptions {
+        accept_user_timeout: Some(Duration::from_secs(2)),
+        ..Default::default()
+    };
+    let listener = turul_rt::net::Net::current()
+        .unwrap()
+        .with_tcp(options)
+        .listener()
+        .bind(([127, 0, 0, 1], 0).into())
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    let server = server_builder(Arc::new(RecordingStorage::default()))
+        .build()
+        .expect("build 2026 server");
+    let sessions = server.transport_parts().session_manager;
+    let running = server.serve(listener).await.expect("serve");
+    let handler = running.handler();
+    let streams = handler.stream_manager();
+
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "subscriptions/listen",
+        "params": {"notifications": {"resourcesListChanged": true}, "_meta": meta()}})
+    .to_string();
+    let mut silent = std::net::TcpStream::connect(addr).expect("connect");
+    std::io::Write::write_all(
+        &mut silent,
+        format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+             Accept: {BOTH}\r\nMCP-Protocol-Version: 2026-07-28\r\n\
+             Mcp-Method: subscriptions/listen\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    )
+    .expect("send");
+
+    let registered = |wanted: usize| {
+        let streams = streams.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + WAIT;
+            while streams.get_stats().await.active_broadcasters != wanted {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "expected {wanted} listeners"
+                );
+                crate::support::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    registered(1).await;
+
+    // More than the two sockets hold, and far less than the server's own limits on a
+    // slow reader.
+    let large = turul_mcp_server::SessionEvent::Custom {
+        event_type: "notifications/resources/list_changed".to_string(),
+        data: json!({"jsonrpc": "2.0", "method": "notifications/resources/list_changed",
+                     "params": {"_meta": {"pad": "x".repeat(64 * 1024)}}}),
+    };
+    for _ in 0..16 {
+        sessions
+            .broadcast_event(large.clone())
+            .await
+            .expect("broadcast");
+    }
+    registered(0).await;
+    drop(silent);
+}
+
 // ---- server-wide notifications ----
 
 #[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]

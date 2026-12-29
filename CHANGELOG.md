@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StreamExt::next`. `McpClient::stream_handler` returns a guard that derefs to
   `StreamHandler`, whose `set_receiver`, `set_response_sender` and `start` are
   private. `McpClientError::Connection` is removed; the client never produced it.
+- **Connections that are gone end.** With the pinned turul-rt, TCP keepalive is on
+  for a server's listener and for the turul-http client, and the listen backlog is
+  1024 and configurable. A subscriber that stops reading, or vanishes with data in
+  flight, is released by `TcpOptions::accept_user_timeout` on the listener's `Net`;
+  it is off by default, and without it a vanished peer takes about 15 minutes.
 - **OAuth without Tokio.** `turul-mcp-oauth` gains
   `hardened_validator_with_transport`, which applies the same settings and URI
   rule as `hardened_validator` and fetches keys through any `JwksTransport`, such

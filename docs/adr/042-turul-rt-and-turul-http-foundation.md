@@ -413,3 +413,8 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   turul-rt runtime that is not Tokio's, since it may be built before any runtime.
 - **2026-12-29**: OAuth on turul-http's transport, as section 9 describes;
   `ci/turul-jwt-validator.rev` pins the validator.
+- **2026-12-29**: Keepalive and listener backlog are turul-rt's. An application
+  that wants a silent subscriber released sets `accept_user_timeout` when it binds;
+  the server takes its listener as given.
+  Task creation runs where it is awaited and is spawned only if its request is
+  dropped.

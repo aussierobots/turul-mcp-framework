@@ -378,6 +378,21 @@ let mut running = server.serve(listener).await?;
 Err(running.failed().await.into())
 ```
 
+### Subscribers that go silent
+
+turul-rt keeps TCP keepalive on for the connections a listener accepts. A subscriber
+that stops reading, or vanishes while data is on its way to it, needs a user timeout
+as well, which only you can choose: it also ends a live reader that stalls that long.
+It exists on Linux-family systems.
+
+```rust,ignore
+let net = turul_rt::net::Net::current()?.with_tcp(turul_rt::net::TcpOptions {
+    accept_user_timeout: Some(Duration::from_secs(60)),
+    ..Default::default()
+});
+let listener = net.listener().bind("127.0.0.1:8641".parse()?).await?;
+```
+
 ## Protocol Compliance
 
 > The default build is the MCP 2026-07-28 stateless core. The features below are the MCP 2025-11-25 opt-in spec lane (`--no-default-features --features http,sse,protocol-2025-11-25`); `initialize`/`notifications/initialized`/`Mcp-Session-Id` apply only there.
