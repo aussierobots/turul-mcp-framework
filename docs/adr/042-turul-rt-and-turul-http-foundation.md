@@ -42,7 +42,9 @@ sections 3 and 4 say so; the HTTP limits change as section 6 lists.
 - Neither project is on crates.io, and Cargo cannot fetch their SHA-256
   repositories. `ci/turul-rt.rev` and `ci/turul-http.rev` hold exact revisions,
   `scripts/fetch-turul.sh` clones both into `.turul/`, which git ignores, and the
-  workspace depends on them by path.
+  workspace depends on them by path. `ci/turul-jwt-validator.rev` joins them in
+  step 6, because its turul-http transport is unreleased and has to share our copy
+  of turul-http.
 - A crate with such a dependency cannot be published. The work therefore lives on
   the `feat/0.5.0` branch, with one pull request into it for each step. `main`
   stays on 0.4.x and can be released at any time; its fixes are merged forward.
@@ -50,18 +52,23 @@ sections 3 and 4 say so; the HTTP limits change as section 6 lists.
 ### 2. Starting and owning
 
 ```rust
-McpServer::serve(self, listener: impl Acceptor) -> Result<RunningMcpServer>
-McpServer::start(self) -> Result<RunningMcpServer>       // an application with its own HTTP server
+async McpServer::serve(self, listener: impl Acceptor) -> Result<RunningMcpServer>
+async McpServer::start(self) -> Result<RunningMcpServer>   // an application with its own HTTP server
 RunningMcpServer::{handler, local_addr, failed, shutdown}
 ```
 
 - `build()` checks the configuration and starts nothing. `start()` takes the
   current `RuntimeHandle`, fails without one, and starts everything that runs in
-  the background: the event dispatcher, the retention sweep and tool polling.
+  the background: the event dispatcher, the retention sweep and tool polling. It
+  synchronises the tool registry before it returns.
   `serve` is `start` plus turul-http's server, so both ways of hosting get the
   same server. `handler()` implements `turul_http::Handler`.
 - `RunningMcpServer` is the only owner of the root scope. Dropping it cancels
   everything and commits nothing. A handler that outlives it answers 503.
+- On Lambda, `LambdaMcpServer::handler()` calls `start()` and keeps the running server
+  inside the handler. The application uses `#[turul_rt::main(backend = "tokio")]`, and
+  `run_streaming` creates no runtime. Each invocation runs inside the stored handle's
+  context, because a task that `lambda_runtime` spawns does not carry one.
 - `run`, `run_with_sse_access`, `bind_address` and `listener` go on this build. The
   application binds the socket, so it knows the address before it serves.
 
@@ -82,27 +89,33 @@ runs, never one that is `working` with nobody working on it.
 30 s). The application decides when to call it; the framework installs no signal
 handler.
 
-1. Admission closes: no task is created from here on, and a request that needs one
-   is refused with 503. At the same moment turul-http's `Server::shutdown` starts
-   and runs beside the steps below, with the grace plus 5 s, so that the last
-   answers are written. It stops accepting, closes idle connections and lets
-   requests in flight finish. A request still being read gets 503.
+1. Admission closes: no task is created from here on. A call that needs one writes
+   nothing to the store and gets JSON-RPC error -32603, "server shutting down", with
+   HTTP 503 for a JSON reply and as the last message of a stream already open. At
+   the same moment turul-http's `Server::shutdown` starts and runs beside the steps
+   below, with the grace plus 10 s, so that the last answers are written. It stops
+   accepting, closes idle connections and lets requests in flight finish. A request
+   still being read gets 503.
 2. Every `subscriptions/listen` stream gets its `SubscriptionsListenResult` and
    ends.
 3. Requests, notification handlers and Tasks workers have until the grace ends.
    A worker that waits for client input is cancelled whenever, in that time, the
    store says `input_required`; one whose answer has arrived runs on. Waiting for a
    person would only use up the grace.
-4. What is left is cancelled. The handles of workers, notification handlers and
-   moved requests are awaited together, for 1 s in all, because cancelling takes
-   effect only when the work next yields. A worker that has its outcome and is
-   writing it is not cancelled.
-5. When no admission guard is held, each task whose worker was cancelled and is
-   not terminal becomes `failed`, with JSON-RPC error -32603 and the message
-   "server shut down". The store refuses a change to a terminal task, so a result
-   or a `tasks/cancel` that came first stays. All these writes have 5 s together; the
-   tasks left after that are logged by id.
-6. The background loops stop, the scope is cancelled, and `shutdown` returns.
+4. What is left is cancelled. A request watches the server's scope as well as its own,
+   and ends with the error of step 1: 503 if its head was not sent, otherwise the last
+   message of its stream. The handles of workers, notification handlers and moved
+   requests are awaited together, for 1 s in all, because cancelling takes effect only
+   when the work next yields. A worker that is writing its outcome is not cancelled. One
+   recorded after the grace, by a creation that was still running, is cancelled at once.
+5. Each task whose worker was cancelled and is not terminal becomes `failed`, with
+   JSON-RPC error -32603 and the message "server shut down". The store refuses a
+   change to a terminal task, so a result or a `tasks/cancel` that came first stays.
+   Waiting for admission guards, for outcomes being written and for these writes has
+   5 s together. Every task of this server that is not known to be terminal by then
+   is logged by id.
+6. `Server::shutdown` is awaited, the background loops stop, the scope is cancelled,
+   and `shutdown` returns.
 
 A task that waits for input is failed, not left waiting, because only the worker
 that asked can use the answer: another instance would accept `tasks/update` and
@@ -121,8 +134,16 @@ acknowledgement, in every notification and in the result, as the schema's
   send on a bounded channel. A client that reads slowly slows its own tool; nothing
   is lost and memory does not grow. Today such a notification is dropped when 100
   are queued.
-- The final result follows every notification of its request, without the 100 ms
-  limit after which it can overtake them today.
+- The final result follows every notification whose send finished before the tool
+  returned, without the 100 ms limit after which it can overtake them today. After the
+  result the stream is closed. A later notification, such as one from a Tasks worker
+  that still holds its request's context, is discarded without waiting.
+- A request answered as JSON and a notification handler have no stream. Their
+  notifications are discarded at once.
+- An awaited send ends with an error when the client leaves, and after 30 s without
+  progress, which cancels the request. The limit is the framework's own, because
+  neither Lambda nor an application's own server has to have a write timeout. No send
+  is awaited while the registry of streams is locked.
 - A server-wide notification goes to each listener with `try_send`. A listener that
   does not keep up loses it and does not delay the others, as today.
 
@@ -168,7 +189,8 @@ Custom routes keep every rule of ADR-021: an exact, case-sensitive path, the MCP
 path first, the first registration wins, invalid paths are refused, the handler
 receives the body as a stream, and Lambda uses the same registry.
 
-`serve` sets turul-http's `Config`, and the builder's `http_config` replaces it:
+`serve` sets turul-http's `Config`. The builder's `http_config` replaces all of it, so
+one that starts from turul-http's default has its 30 s `request_timeout` too:
 
 | Setting | Value | Today |
 |---|---|---|
@@ -196,8 +218,11 @@ McpClientBuilder::http_client(Arc<dyn turul_http::HttpClient>)
 - HTTP/2, proxies, redirects and the 2024-11-05 `SseTransport` stay with reqwest.
 - One copy of the protocol code stands on a private trait for the exchange. Only
   the exchange has two implementations.
-- The configured timeout covers the whole reply on both. turul-http's own deadline
-  ends at the response head, so the client adds the rest.
+- Spawning and timers follow the exchange: with `http_client`, the turul-rt handle that
+  is current when the client is built; with reqwest, tokio, or the browser's on wasm32.
+- The configured timeout covers the whole reply on both, except the body of a
+  `subscriptions/listen` stream, which has no limit. turul-http's own deadline ends at
+  the response head, so the client adds the rest.
 - With turul-http a redirect is returned as an error, and proxy variables that are
   set produce a warning that they are not used.
 
@@ -209,6 +234,7 @@ McpClientBuilder::http_client(Arc<dyn turul_http::HttpClient>)
 | `RouteHandler::handle(Request<RouteBody>)` | the same method; `RouteBody` is `turul_http::Body`. On 2025-11-25 it stays the hyper body |
 | `StreamManager`, `SessionConnections`, `ConnectionsMap`, `StreamableHttpHandler`, `StreamableResponse`, `HttpMcpServer::get_stream_manager`, the `json_rpc_responses` helpers, header helpers in `cors` and `protocol` | not public API: the Lambda crate reaches what it needs through one `#[doc(hidden)]` entry point |
 | `SessionManager::{subscribe_all_session_events, get_session_event_receiver, start_cleanup_task}`, `McpSession::{event_sender, subscribe_events}`, `sse` and `mcp_session` broadcast types | compiled on 2025-11-25 only |
+| `HttpMcpServer`, `HttpMcpServerBuilder`, `PreboundListener` | compiled on 2025-11-25 only |
 | `ToolRegistry::start_polling`, which returns a tokio handle | started by `start()` |
 | `SessionContext::should_log_sync`, which blocks a worker thread | removed; `should_log().await` |
 | `Transport::send_request_streaming`, `EventReceiver` | a boxed `Stream` of messages |
@@ -220,7 +246,7 @@ McpClientBuilder::http_client(Arc<dyn turul_http::HttpClient>)
 | Part | Why |
 |---|---|
 | SQLite, PostgreSQL and DynamoDB stores | sqlx and the AWS SDK |
-| `turul-mcp-aws-lambda` | `lambda_runtime`; its `run` functions create turul-rt's Tokio backend, so handlers and tools find a handle |
+| `turul-mcp-aws-lambda` | `lambda_runtime` |
 | `turul-mcp-oauth` with its default feature `jwks`, and the client's OAuth credentials | their key and token requests use reqwest |
 | Client feature `reqwest`, except on wasm32, where it uses the browser's fetch | reqwest |
 
@@ -240,16 +266,15 @@ uses AWS-LC with either.
 Each step is one pull request into `feat/0.5.0` and leaves every suite passing.
 Tokio baselines are recorded before step 1. Rollback is reverting the pull request.
 
-1. On tokio: section 4, the subscription id, admission for tasks, and the rows of
-   section 8 that need no new dependency.
-2. Pins. The runtime handle, `start`, ownership and shutdown, on the Tokio backend.
-   Tests and examples move to `turul_rt`'s attributes.
+1. On tokio: section 4, the subscription id, creating a task as one unit, and the rows
+   of section 8 that need no new dependency.
+2. Pins. `start`, `serve`, `handler`, `RouteBody`, ownership and shutdown, on the Tokio
+   backend. Tests, examples and Lambda move to `turul_rt`'s attributes.
 3. Classes.
-4. Server transport: `serve`, `handler` and `RouteBody`.
-5. Client transport.
-6. Native backend for the in-memory server and the client; the errors of section 9.
-7. OAuth on turul-http's transport.
-8. Comparison with the recorded baselines.
+4. Client transport.
+5. Native backend for the in-memory server and the client; the errors of section 9.
+6. OAuth on turul-http's transport.
+7. Comparison with the recorded baselines.
 
 ## Alternatives considered
 
@@ -287,11 +312,15 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
    - a worker that waits, before the grace or during it, is `failed` without using it up,
      and one whose answer arrived finishes;
    - no task is created after admission closes;
-   - `shutdown` returns in bounded time when a tool never yields and when the store hangs.
+   - a refused creation gives -32603 for a JSON reply and for a stream, and writes nothing;
+   - `shutdown` returns in bounded time when a tool never yields and when the store hangs
+     while a task is created, finished or failed, and logs the tasks it could not settle.
 3. A client that disconnects while a task is being written leaves a task that completes.
 4. A notification's handler finishes after its 202.
 5. A client that reads slowly gets every progress notification, in order and before the
-   result; memory stays bounded; a slow listener does not delay another.
+   result; memory stays bounded; a slow listener does not delay another. A client that
+   never reads and never leaves is cut off after the limit. A `CreateTaskResult` does not
+   wait for its task, and a tool answered as JSON is not held by its notifications.
 6. The subscription id has the request id's type, number and string, in all three places.
 7. Every registered method has its class, checked against the list of registered
    methods, so that a new one cannot be left out unnoticed. A handler the application
@@ -302,7 +331,8 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
 9. Closing the connection of a moved request cancels it, for JSON and for a stream.
 10. The guarantees and every setting of section 6; a custom route on the server and
     on Lambda.
-11. The client over https with turul-http, and its timeout during a stalled body.
+11. The client over https with turul-http, its timeout during a stalled body, and a
+    listen stream that outlives the timeout.
     Both exchanges pass one suite.
 12. Each part in section 9 returns its error on the native backend.
 13. No public item of the 2026-07-28 build names a tokio, hyper or reqwest type,
@@ -312,4 +342,5 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
 
 - **2026-12-29**: Proposed, and revised after review: the application passes sockets
   and HTTP clients in; one owner for start and shutdown; admission for task creation;
-  awaited delivery for request notifications; the subscription id's type.
+  awaited delivery for request notifications; the subscription id's type. Revised again:
+  bounds for every wait in shutdown, Lambda's start, and the client's timers.
