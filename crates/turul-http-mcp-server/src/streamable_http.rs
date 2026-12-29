@@ -23,6 +23,7 @@ use turul_mcp_session_storage::SessionView;
 
 use crate::ServerConfig;
 use crate::protocol::{McpProtocolVersion, normalize_header_value};
+use crate::request_body::{ReadBodyError, read_body};
 
 /// Streamable HTTP request context
 #[derive(Debug, Clone)]
@@ -884,14 +885,24 @@ impl StreamableHttpHandler {
     ) -> Response<http_body_util::combinators::UnsyncBoxBody<Bytes, hyper::Error>>
     where
         T: Body + Send + 'static,
+        T::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         debug!("Streaming handler called - using true streaming POST");
 
         // Parse request body (still need to collect for JSON-RPC parsing)
-        let body_bytes = match req.into_body().collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(_err) => {
-                error!("Failed to read streaming POST request body");
+        let limit = self.config.max_body_size;
+        let body_bytes = match read_body(req.into_body(), limit).await {
+            Ok(bytes) => bytes,
+            Err(ReadBodyError::TooLarge) => {
+                warn!("Streaming POST request body exceeds {limit} bytes");
+                return StreamableResponse::Error {
+                    status: StatusCode::PAYLOAD_TOO_LARGE,
+                    message: "Request body too large".to_string(),
+                }
+                .into_boxed_response(&context);
+            }
+            Err(ReadBodyError::Failed(err)) => {
+                error!("Failed to read streaming POST request body: {err}");
                 return StreamableResponse::Error {
                     status: StatusCode::BAD_REQUEST,
                     message: "Failed to read request body".to_string(),
@@ -899,19 +910,6 @@ impl StreamableHttpHandler {
                 .into_boxed_response(&context);
             }
         };
-
-        // Check body size
-        if body_bytes.len() > self.config.max_body_size {
-            warn!(
-                "Streaming POST request body too large: {} bytes",
-                body_bytes.len()
-            );
-            return StreamableResponse::Error {
-                status: StatusCode::PAYLOAD_TOO_LARGE,
-                message: "Request body too large".to_string(),
-            }
-            .into_boxed_response(&context);
-        }
 
         // Parse as UTF-8
         let body_str = match std::str::from_utf8(&body_bytes) {
@@ -2360,6 +2358,7 @@ impl StreamableHttpHandler {
     ) -> Response<http_body_util::combinators::UnsyncBoxBody<Bytes, hyper::Error>>
     where
         T: Body + Send + 'static,
+        T::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         debug!("Handling client message via POST (MCP 2025-11-25)");
 

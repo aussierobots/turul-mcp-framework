@@ -239,7 +239,8 @@ impl HttpMcpServerBuilder {
         self
     }
 
-    /// Sets the maximum request body size.
+    /// Sets the maximum request body size in bytes for the MCP endpoint. A longer
+    /// body is answered with 413 and not read further. Custom routes set their own.
     pub fn max_body_size(mut self, size: usize) -> Self {
         self.config.max_body_size = size;
         self

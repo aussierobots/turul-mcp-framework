@@ -28,6 +28,7 @@ use hyper::header::{ACCEPT, CONTENT_TYPE};
 use hyper::{Method, Request, Response, StatusCode};
 
 use crate::middleware::bearer::{extract_bearer_token, is_bearer_scheme};
+use crate::request_body::{ReadBodyError, read_body};
 use chrono;
 use turul_mcp_protocol::McpError;
 use turul_mcp_protocol::ServerCapabilities;
@@ -360,27 +361,25 @@ impl SessionMcpHandler {
         );
 
         // Read request body
-        let body = req.into_body();
-        let body_bytes = match body.collect().await {
-            Ok(collected) => collected.to_bytes(),
-            Err(err) => {
-                error!("Failed to read request body: {}", err);
+        let limit = self.config.max_body_size;
+        let body_bytes = match read_body(req.into_body(), limit).await {
+            Ok(bytes) => bytes,
+            Err(ReadBodyError::TooLarge) => {
+                warn!("Request body exceeds {limit} bytes");
+                return Ok(Response::builder()
+                    .status(StatusCode::PAYLOAD_TOO_LARGE)
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(convert_to_unified_body(Full::new(Bytes::from(
+                        "Request body too large",
+                    ))))
+                    .unwrap());
+            }
+            Err(ReadBodyError::Failed(err)) => {
+                error!("Failed to read request body: {err}");
                 return Ok(bad_request_response("Failed to read request body")
                     .map(convert_to_unified_body));
             }
         };
-
-        // Check body size
-        if body_bytes.len() > self.config.max_body_size {
-            warn!("Request body too large: {} bytes", body_bytes.len());
-            return Ok(Response::builder()
-                .status(StatusCode::PAYLOAD_TOO_LARGE)
-                .header(CONTENT_TYPE, "application/json")
-                .body(convert_to_unified_body(Full::new(Bytes::from(
-                    "Request body too large",
-                ))))
-                .unwrap());
-        }
 
         // Parse as UTF-8
         let body_str = match std::str::from_utf8(&body_bytes) {
