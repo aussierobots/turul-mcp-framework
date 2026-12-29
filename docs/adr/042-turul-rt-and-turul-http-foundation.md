@@ -185,8 +185,8 @@ has to be configured.
 
 | Work | Class |
 |---|---|
-| `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`, `tasks/get`, `tasks/update`, `tasks/cancel`, and `subscriptions/listen` up to its acknowledgement, each when the framework's own handler serves it | `Control` |
-| `tools/call`, and a Tasks worker | the class of its tool |
+| `server/discover`, `tools/list`, `resources/list`, `resources/templates/list`, `prompts/list`, `tasks/get`, `tasks/update`, `tasks/cancel`, each when the framework's own handler serves it | `Control` |
+| A tool's execution, in a `tools/call` or a Tasks worker | the class of its tool |
 | Everything else: `resources/read`, `prompts/get`, `completion/complete`, extension methods, a handler the application registered under any name, notifications, custom routes | `User` |
 
 - A tool's class is the first of `McpServerBuilder::tool_class(name, class)`,
@@ -204,6 +204,11 @@ has to be configured.
 - The class applies from dispatch. Reading the body, middleware and token
   validation come before it and run as `User`, because the method is not known
   until the body is parsed and a request is not trusted until it is authenticated.
+- For `tools/call` the class covers the tool's own execution. Looking the tool up,
+  creating its task and answering stay where the request was read, so that a task
+  is created while every compute worker is busy.
+- The transport answers `subscriptions/listen` where it read it. The
+  acknowledgement follows one registration in memory: there is nothing to move.
 
 ### 6. Server transport
 
@@ -381,3 +386,5 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   the framework chooses. A request still arriving is refused at once; the handler
   counts what it is running, which `shutdown` waits on for both ways of hosting; a
   task write the store does not take is made again within the 5 s.
+- **2026-12-29**: Classes as built. A `tools/call` takes its tool's class for the
+  execution only, and the `subscriptions/listen` acknowledgement is not moved.

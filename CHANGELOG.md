@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Workload classes** (2026-07-28). Discovery, the lists, and reading, updating
+  and cancelling a task are `turul_rt` `Control` work; tools and everything else
+  are `User`. `McpServerBuilder::{tool_class, default_tool_class}` make a tool
+  that computes for long `Cpu` (`turul_mcp_server::TaskClass`). A backend with
+  compute or control workers configured (the native one) runs such work on them;
+  on Tokio everything runs where it did.
 - **Graceful shutdown** (2026-07-28). `RunningMcpServer::shutdown`:
   - ends every `subscriptions/listen` stream with its result;
   - refuses a new task, and a request still being received, with -32603 "server

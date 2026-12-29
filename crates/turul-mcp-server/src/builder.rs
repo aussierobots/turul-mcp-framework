@@ -73,6 +73,10 @@ pub struct McpServerBuilder {
     #[cfg(feature = "protocol-2026-07-28")]
     shutdown_grace: std::time::Duration,
 
+    /// The class each method and tool runs as.
+    #[cfg(feature = "protocol-2026-07-28")]
+    classes: crate::classes::Classes,
+
     /// Resource URIs served by the Skills extension. One URI serves one
     /// content: a later `.resource()` on one of these is refused.
     #[cfg(feature = "ext-skills")]
@@ -319,6 +323,8 @@ impl McpServerBuilder {
             ext_task_retention: None,
             #[cfg(feature = "protocol-2026-07-28")]
             shutdown_grace: std::time::Duration::from_secs(30),
+            #[cfg(feature = "protocol-2026-07-28")]
+            classes: crate::classes::Classes::default(),
             #[cfg(feature = "ext-skills")]
             ext_skill_uris: std::collections::HashSet::new(),
             #[cfg(feature = "protocol-2026-07-28")]
@@ -598,6 +604,26 @@ impl McpServerBuilder {
             .handler(SkillsListHandler(Arc::clone(&runtime)))
             .handler(SkillsGetHandler(Arc::clone(&runtime)))
             .handler(DirectoryReadHandler(runtime))
+    }
+
+    /// Gives the named tool a class. `Cpu` is for a tool that computes for long between
+    /// awaits: a backend with compute workers runs it there, away from the workers that
+    /// serve requests. `User`, the default, is for every other tool. [`build`](Self::build)
+    /// refuses any other class, and a name no registered tool has.
+    ///
+    /// A tool that blocks its thread calls `spawn_blocking` itself: a class does not move
+    /// blocking work anywhere.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn tool_class(mut self, name: impl Into<String>, class: crate::TaskClass) -> Self {
+        self.classes.tools.insert(name.into(), class);
+        self
+    }
+
+    /// Gives every tool without a class of its own this one, `User` or `Cpu`.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn default_tool_class(mut self, class: crate::TaskClass) -> Self {
+        self.classes.default_tool = class;
+        self
     }
 
     /// How long [`shutdown`](crate::RunningMcpServer::shutdown) lets requests, notification
@@ -1400,7 +1426,15 @@ impl McpServerBuilder {
     }
 
     /// Registers a handler with the server.
+    #[cfg_attr(not(feature = "protocol-2026-07-28"), allow(unused_mut))]
     pub fn handler<H: McpHandler + 'static>(mut self, handler: H) -> Self {
+        #[cfg(feature = "protocol-2026-07-28")]
+        self.classes.application.extend(handler.supported_methods());
+        self.framework_handler(handler)
+    }
+
+    /// Registers a handler the framework provides.
+    fn framework_handler<H: McpHandler + 'static>(mut self, handler: H) -> Self {
         let handler_arc = Arc::new(handler);
         for method in handler_arc.supported_methods() {
             self.handlers.insert(method, handler_arc.clone());
@@ -1496,7 +1530,8 @@ impl McpServerBuilder {
         }
 
         // Register both handlers
-        self.handler(list_handler).handler(read_handler)
+        self.framework_handler(list_handler)
+            .framework_handler(read_handler)
     }
 
     /// Advertises an entry under `capabilities.experimental`.
@@ -1939,6 +1974,35 @@ impl McpServerBuilder {
         Some(format!("^{}$", result))
     }
 
+    /// Refuses a tool class that no tool can have, and a class for a tool that does not exist.
+    #[cfg(feature = "protocol-2026-07-28")]
+    fn check_classes(&self) -> Result<()> {
+        use crate::TaskClass;
+        let classes = self
+            .classes
+            .tools
+            .values()
+            .chain(std::iter::once(&self.classes.default_tool));
+        for class in classes {
+            if !matches!(class, TaskClass::User | TaskClass::Cpu) {
+                return Err(McpError::configuration(&format!(
+                    "a tool is User or Cpu, not {class:?}"
+                )));
+            }
+        }
+        if let Some(name) = self
+            .classes
+            .tools
+            .keys()
+            .find(|name| !self.tools.contains_key(*name))
+        {
+            return Err(McpError::configuration(&format!(
+                "tool_class names {name:?}, which no registered tool is called"
+            )));
+        }
+        Ok(())
+    }
+
     /// Builds the MCP server.
     ///
     /// # Errors
@@ -1950,6 +2014,8 @@ impl McpServerBuilder {
     /// `inputSchema` is invalid (2026-07-28 lane), or when the Server Card
     /// contradicts the server's own `server/discover` data.
     pub fn build(mut self) -> Result<McpServer> {
+        #[cfg(feature = "protocol-2026-07-28")]
+        self.check_classes()?;
         // Validate configuration
         if self.name.is_empty() {
             return Err(McpError::configuration("Server name cannot be empty"));
@@ -2353,7 +2419,9 @@ impl McpServerBuilder {
             self.origin_policy,
         );
         #[cfg(feature = "protocol-2026-07-28")]
-        let server = server.with_shutdown_grace(self.shutdown_grace);
+        let server = server
+            .with_shutdown_grace(self.shutdown_grace)
+            .with_classes(self.classes);
         Ok(server)
     }
 }

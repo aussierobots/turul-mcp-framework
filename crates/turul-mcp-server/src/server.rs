@@ -108,6 +108,9 @@ pub struct McpServer {
     /// How long `shutdown` lets requests and tasks finish.
     #[cfg(feature = "protocol-2026-07-28")]
     pub(crate) shutdown_grace: std::time::Duration,
+    /// The class each method and tool runs as.
+    #[cfg(feature = "protocol-2026-07-28")]
+    classes: crate::classes::Classes,
     /// Server implementation information
     pub implementation: Implementation,
     /// Server capabilities
@@ -315,6 +318,8 @@ impl McpServer {
         Self {
             #[cfg(feature = "protocol-2026-07-28")]
             shutdown_grace: std::time::Duration::from_secs(30),
+            #[cfg(feature = "protocol-2026-07-28")]
+            classes: crate::classes::Classes::default(),
             implementation,
             capabilities,
             tools,
@@ -469,6 +474,23 @@ impl McpServer {
         }
     }
 
+    /// Registers `handler` for `method`, to run as that method's class.
+    fn register_classed<H>(
+        &self,
+        dispatcher: &mut turul_rpc::JsonRpcDispatcher<McpError>,
+        method: &str,
+        handler: H,
+    ) where
+        H: JsonRpcHandler<Error = McpError> + 'static,
+    {
+        #[cfg(feature = "protocol-2026-07-28")]
+        let handler = crate::classes::Classed {
+            class: self.classes.of(method, None),
+            inner: Arc::new(handler),
+        };
+        dispatcher.register_method(method.to_string(), handler);
+    }
+
     /// Every MCP method handler for the active protocol lane, in one
     /// dispatcher. The single owner of method registration: the HTTP
     /// transport ([`Self::run_http`]) and other transports
@@ -497,6 +519,10 @@ impl McpServer {
             tool_handler =
                 tool_handler.with_ext_tasks(Arc::clone(runtime), Arc::clone(&self.ext_task_tools));
         }
+        #[cfg(feature = "protocol-2026-07-28")]
+        {
+            tool_handler.classes = self.classes.clone();
+        }
         #[cfg(feature = "dynamic-tools")]
         if let Some(ref registry) = self.tool_registry {
             tool_handler = tool_handler.with_tool_registry(Arc::clone(registry));
@@ -513,7 +539,7 @@ impl McpServer {
         if let Some(ref registry) = self.tool_registry {
             list_handler = list_handler.with_tool_registry(Arc::clone(registry));
         }
-        dispatcher.register_method("tools/list".to_string(), list_handler);
+        self.register_classed(&mut dispatcher, "tools/list", list_handler);
         dispatcher.register_method("tools/call".to_string(), tool_handler);
 
         // Session-aware initialize handler (2025-11-25 stateful handshake; the
@@ -537,15 +563,17 @@ impl McpServer {
         }
 
         #[cfg(feature = "protocol-2026-07-28")]
-        dispatcher.register_method(
-            SERVER_DISCOVER_METHOD.to_string(),
+        self.register_classed(
+            &mut dispatcher,
+            SERVER_DISCOVER_METHOD,
             DiscoverHandler::new(self.capabilities.clone(), self.instructions.clone()),
         );
 
         // Every MCP handler registered through the builder, session-aware.
         for (method, handler) in &self.handlers {
-            dispatcher.register_method(
-                method.clone(),
+            self.register_classed(
+                &mut dispatcher,
+                method,
                 SessionAwareMcpHandlerBridge::new(
                     handler.clone(),
                     self.session_manager.clone(),
@@ -660,6 +688,19 @@ impl McpServer {
         self
     }
 
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn with_classes(mut self, classes: crate::classes::Classes) -> Self {
+        self.classes = classes;
+        self
+    }
+
+    /// Returns the class `method` runs as, `tool` being the tool a `tools/call` names.
+    #[cfg(feature = "protocol-2026-07-28")]
+    #[doc(hidden)]
+    pub fn class_of(&self, method: &str, tool: Option<&str>) -> crate::TaskClass {
+        self.classes.of(method, tool)
+    }
+
     /// The Tasks runtime, which `shutdown` settles.
     #[cfg(feature = "ext-tasks")]
     pub(crate) fn tasks(&self) -> Option<Arc<crate::ext_tasks::ExtTasksRuntime>> {
@@ -673,7 +714,7 @@ impl McpServer {
     pub fn start_workers(&self, scope: &turul_rt_core::TaskScope) {
         #[cfg(feature = "ext-tasks")]
         if let Some(runtime) = &self.ext_tasks_runtime {
-            runtime.run_on(scope.handle());
+            runtime.run_on(scope.handle(), self.classes.clone());
             if let Some((policy, interval)) = self.ext_task_retention.clone() {
                 scope.spawn(Arc::clone(runtime).sweep(policy, interval));
             }
@@ -1770,6 +1811,9 @@ pub struct SessionAwareToolHandler {
     ext_tasks: Option<ExtTasksWiring>,
     #[cfg(feature = "dynamic-tools")]
     tool_registry: Option<Arc<crate::tool_registry::ToolRegistry>>,
+    /// The class each tool executes as.
+    #[cfg(feature = "protocol-2026-07-28")]
+    classes: crate::classes::Classes,
 }
 
 impl SessionAwareToolHandler {
@@ -1783,6 +1827,8 @@ impl SessionAwareToolHandler {
         strict_lifecycle: bool,
     ) -> Self {
         Self {
+            #[cfg(feature = "protocol-2026-07-28")]
+            classes: crate::classes::Classes::default(),
             tools,
             session_manager,
             strict_lifecycle,
@@ -2279,7 +2325,19 @@ impl JsonRpcHandler for SessionAwareToolHandler {
         }
 
         // Synchronous execution (no task augmentation or no runtime)
+        #[cfg(feature = "protocol-2025-11-25")]
         let call_result = tool.call(args, mcp_session_context).await;
+        #[cfg(feature = "protocol-2026-07-28")]
+        let call_result = {
+            let tool = Arc::clone(&tool);
+            let class = self.classes.tool(tool.name());
+            crate::classes::run_as(
+                class,
+                async move { tool.call(args, mcp_session_context).await },
+            )
+            .await
+            .and_then(std::convert::identity)
+        };
 
         // MRTR production (SEP-2322): a tool returning McpError::InputRequired
         // is NOT an error — convert via the shared helper (capability gate +

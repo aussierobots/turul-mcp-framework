@@ -84,6 +84,8 @@ extern crate self as turul_mcp_server;
 
 pub mod builder;
 pub mod cancellation;
+#[cfg(feature = "protocol-2026-07-28")]
+mod classes;
 pub mod completion;
 #[cfg(feature = "protocol-2025-11-25")]
 pub mod elicitation;
@@ -212,6 +214,9 @@ pub use tool::compute_tool_fingerprint;
 /// Registry for activating and deactivating tools at runtime
 #[cfg(feature = "dynamic-tools")]
 pub use tool_registry::ToolRegistry;
+/// The class of a tool, given with [`McpServerBuilder::tool_class`].
+#[cfg(feature = "protocol-2026-07-28")]
+pub use turul_rt_core::TaskClass;
 
 /// Configuration for how tool changes are detected and communicated.
 ///

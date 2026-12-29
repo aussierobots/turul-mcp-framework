@@ -49,6 +49,7 @@ use turul_mcp_protocol::input_required::InputResponses;
 use turul_mcp_protocol::result_type::ResultType;
 
 use crate::McpResult;
+use crate::classes::{Classes, run_as};
 use crate::handlers::McpHandler;
 use crate::session::SessionContext;
 use crate::tool::McpTool;
@@ -207,6 +208,8 @@ pub struct ExtTasksRuntime {
     creating: AtomicUsize,
     /// The running server's scope, which owns every creation and every worker.
     scope: OnceLock<ScopeHandle>,
+    /// The class each tool executes as, given with the scope.
+    classes: OnceLock<Classes>,
 }
 
 impl ExtTasksRuntime {
@@ -219,11 +222,13 @@ impl ExtTasksRuntime {
             closed: AtomicBool::new(false),
             creating: AtomicUsize::new(0),
             scope: OnceLock::new(),
+            classes: OnceLock::new(),
         }
     }
 
     /// Gives the workers the scope they run on. The server that starts calls it once.
-    pub(crate) fn run_on(&self, scope: ScopeHandle) {
+    pub(crate) fn run_on(&self, scope: ScopeHandle, classes: Classes) {
+        let _ = self.classes.set(classes);
         let _ = self.scope.set(scope);
     }
 
@@ -524,7 +529,15 @@ impl ExtTasksRuntime {
                 s
             });
 
-            match tool.call(args.clone(), ctx).await {
+            let class = self
+                .classes
+                .get()
+                .map_or_else(Default::default, |c| c.tool(tool.name()));
+            let call = {
+                let (tool, args) = (Arc::clone(&tool), args.clone());
+                async move { tool.call(args, ctx).await }
+            };
+            match run_as(class, call).await.and_then(std::convert::identity) {
                 Ok(result) => {
                     match serde_json::to_value(&result) {
                         Ok(v) => self.finish(&task_id, Ok(v), &session).await,
