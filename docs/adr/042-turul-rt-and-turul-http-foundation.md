@@ -4,7 +4,7 @@
 **Date:** 2026-12-29
 **Release:** 0.5.0, an internal milestone. Nothing is published from it until performance qualification.
 **Crates:** `turul-http-mcp-server`, `turul-mcp-server`, `turul-mcp-client`, `turul-mcp-oauth`, `turul-mcp-ext-tasks`, `turul-mcp-aws-lambda`
-**Related:** ADR-022 (custom routes), ADR-032 (JWT validator), ADR-035 (Tasks), ADR-040 (wasm32 client), ADR-041 (stateless server)
+**Related:** ADR-021 (custom routes), ADR-028 (Tasks extension), ADR-031 (origin validation), ADR-032 (JWT validator), ADR-035 (Lambda), ADR-040 (wasm32 client), ADR-041 (stateless server)
 
 ## Context
 
@@ -115,7 +115,7 @@ to the server, so a client that disconnects does not end a task. Dropping
 | `McpClient::stream_handler()`, `StreamHandler::set_receiver`, `set_response_sender` | private |
 | `SessionContext::should_log_sync`, which blocks a worker thread | removed; `should_log().await` |
 
-Custom routes keep every rule of ADR-022: an exact, case-sensitive path, the MCP
+Custom routes keep every rule of ADR-021: an exact, case-sensitive path, the MCP
 path first, the first registration wins, invalid paths are refused, the handler
 receives the body as a stream, and Lambda uses the same registry.
 
