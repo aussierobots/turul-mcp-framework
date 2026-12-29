@@ -72,7 +72,7 @@ Each ADR follows the standard format:
 | [039](./039-oauth-client-credentials.md) | OAuth Client Credentials on the client (`oauth-client-credentials`) | Accepted | 2026-11-18 | The HTTP transport gets machine-to-machine tokens itself: 401 → PRM → AS metadata → `client_credentials` with a secret or `private_key_jwt`; credentials are bound to one issuer; cached, refreshed, one retry on 401 |
 | [040](./040-client-wasm32.md) | `turul-mcp-client` on wasm32 — 2026-07-28 HTTP under wasm-bindgen | Accepted | 2026-11-20 | Target-selected, no feature: one runtime module (`rt`), `async_trait(?Send)` on wasm32, per-request fetch timeout; native dependency features unchanged; tested under Node and headless Firefox |
 | [041](./041-stateless-lane-never-touches-session-storage.md) | The 2026-07-28 build never touches session storage | Accepted | 2026-11-29 | No session storage operation from any entry point; SSE response streams stay; request state lives with the context; listen streams are registered atomically and removed with their last connection |
-| [042](./042-turul-rt-and-turul-http-foundation.md) | The 2026-07-28 server and client run on turul-rt and turul-http | Proposed | 2026-12-29 | Libraries name no backend; classes from the method; orderly shutdown; HTTP/2 kept behind a feature; Tokio-only parts isolated; unpublished 0.5.0 branch |
+| [042](./042-turul-rt-and-turul-http-foundation.md) | The 2026-07-28 server and client run on turul-rt and turul-http | Proposed | 2026-12-29 | Libraries name no backend; classes from the method; orderly shutdown; the application passes in sockets and HTTP clients; HTTP/2 kept; Tokio-only parts isolated; unpublished 0.5.0 branch |
 
 ## Tasks Architecture ADRs
 
