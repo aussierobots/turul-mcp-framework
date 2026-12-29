@@ -239,6 +239,10 @@ impl DynamoDbSessionStorage {
 
     /// Creates a new DynamoDB session storage with custom configuration.
     pub async fn with_config(config: DynamoDbConfig) -> Result<Self, DynamoDbError> {
+        if let Some(why) = crate::needs_tokio("DynamoDbSessionStorage") {
+            return Err(DynamoDbError::ConfigError(why));
+        }
+
         info!(
             "Initializing DynamoDB session storage with table: {} in region: {}",
             config.table_name, config.region

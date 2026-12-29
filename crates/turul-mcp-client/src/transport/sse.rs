@@ -341,6 +341,9 @@ impl Transport for SseTransport {
             "Connecting to SSE endpoints"
         );
 
+        #[cfg(not(target_arch = "wasm32"))]
+        super::require_tokio("the SSE transport, built on reqwest,")?;
+
         // SSE is HTTP-based — no persistent connection to establish here.
         // The SSE stream is opened by `start_event_listener`.
         // Real connectivity is validated by the initialize request that

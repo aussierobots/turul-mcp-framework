@@ -51,4 +51,6 @@ postgres = ["sqlx", "tokio"]
 dynamodb = ["aws-config", "aws-sdk-dynamodb", "tokio", "base64"]
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["native"] }
+turul-rt-native.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

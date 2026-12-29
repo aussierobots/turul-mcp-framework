@@ -704,6 +704,12 @@ impl LambdaMcpServerBuilder {
     /// [`McpServerBuilder::build`]; its configuration errors are returned as
     /// [`LambdaError::Configuration`].
     pub async fn build(mut self) -> Result<LambdaMcpServer> {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(crate::LambdaError::Configuration(
+                "the Lambda runtime needs the Tokio backend (turul-rt-tokio)".to_string(),
+            ));
+        }
+
         // Origin validation policy: an explicit `.origin_policy()`
         // wins; otherwise an explicit CORS configuration is the operator's
         // declaration of allowed origins and the policy follows it. With no

@@ -104,6 +104,10 @@ impl SqliteSessionStorage {
     /// and [`SqliteError::Database`] if connecting or, when `verify_tables` is set,
     /// migrating fails.
     pub async fn with_config(config: SqliteConfig) -> Result<Self, SqliteError> {
+        if let Some(why) = crate::needs_tokio("SqliteSessionStorage") {
+            return Err(SqliteError::Connection(why));
+        }
+
         info!(
             "Initializing SQLite session storage at {:?}",
             config.database_path

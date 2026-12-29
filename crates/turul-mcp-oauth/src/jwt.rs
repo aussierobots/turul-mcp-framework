@@ -46,7 +46,8 @@ pub const DEFAULT_RETRY_BASE_DELAY: Duration = Duration::from_millis(100);
 ///
 /// [`OAuthError::InvalidConfiguration`] if `jwks_uri` is not a valid URL, or
 /// is neither `https` nor `http` on a loopback host. Also if this crate was
-/// built with neither the `aws_lc_rs` nor the `rust_crypto` feature.
+/// built with neither the `aws_lc_rs` nor the `rust_crypto` feature, or is called
+/// on a backend other than Tokio.
 pub fn hardened_validator(jwks_uri: &str, audience: &str) -> Result<JwtValidator, OAuthError> {
     if cfg!(not(any(feature = "aws_lc_rs", feature = "rust_crypto"))) {
         return Err(OAuthError::InvalidConfiguration(
@@ -56,6 +57,16 @@ pub fn hardened_validator(jwks_uri: &str, audience: &str) -> Result<JwtValidator
         ));
     }
     require_secure_jwks_uri(jwks_uri)?;
+    // Built outside any runtime is fine; inside one that is not Tokio's, the first
+    // key fetch would panic.
+    if turul_rt_core::RuntimeHandle::try_current().is_some()
+        && tokio::runtime::Handle::try_current().is_err()
+    {
+        return Err(OAuthError::InvalidConfiguration(
+            "the jwks key fetch, built on reqwest, needs the Tokio backend (turul-rt-tokio)"
+                .to_string(),
+        ));
+    }
     Ok(JwtValidator::new(jwks_uri, audience)
         .with_max_age(DEFAULT_MAX_AGE)
         .with_stale_window(DEFAULT_STALE_WINDOW)

@@ -61,6 +61,10 @@ impl DynamoDbServerStateStorage {
 
     /// Creates with custom configuration.
     pub async fn with_config(config: DynamoDbServerStateConfig) -> Result<Self, ServerStateError> {
+        if let Some(why) = crate::needs_tokio("DynamoDbServerStateStorage") {
+            return Err(ServerStateError::ConfigError(why));
+        }
+
         info!(
             "Initializing DynamoDB server state storage: table={}, region={}",
             config.table_name, config.region

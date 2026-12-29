@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StreamExt::next`. `McpClient::stream_handler` returns a guard that derefs to
   `StreamHandler`, whose `set_receiver`, `set_response_sender` and `start` are
   private. `McpClientError::Connection` is removed; the client never produced it.
+- **What needs Tokio says so.** On another backend the SQLite, PostgreSQL and
+  DynamoDB stores, `hardened_validator`, the client's reqwest transports and OAuth
+  client credentials, and `LambdaMcpServerBuilder::build` return an error naming
+  the part, where they panicked or failed at first use.
 - **No public item of the 2026-07-28 build names a tokio, hyper or reqwest type**,
   outside the Lambda crate and the client's `reqwest` feature.
   `SessionContext::should_log_sync` and `McpSession::subscribe_events`,

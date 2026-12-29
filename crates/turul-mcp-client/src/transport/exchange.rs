@@ -64,6 +64,11 @@ impl Reply {
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 pub(crate) trait Exchange: fmt::Debug + Send + Sync {
+    /// Errors if this cannot carry a request on the current runtime.
+    fn ready(&self) -> crate::error::McpClientResult<()> {
+        Ok(())
+    }
+
     /// Sends `call` and returns once the reply's head has arrived. The error says why none did.
     async fn send(&self, call: Call) -> Result<Reply, String>;
 
@@ -80,6 +85,11 @@ pub(crate) struct Reqwest(pub(crate) reqwest::Client);
 #[cfg_attr(not(target_arch = "wasm32"), async_trait::async_trait)]
 #[cfg_attr(target_arch = "wasm32", async_trait::async_trait(?Send))]
 impl Exchange for Reqwest {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn ready(&self) -> crate::error::McpClientResult<()> {
+        super::require_tokio("the reqwest HTTP transport")
+    }
+
     async fn send(&self, call: Call) -> Result<Reply, String> {
         let mut request = self.0.request(call.method, call.url).headers(call.headers);
         if let Some(body) = call.body {

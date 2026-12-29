@@ -86,7 +86,8 @@ thiserror = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
-turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt = { workspace = true, features = ["native", "tokio"] }
+turul-rt-native.workspace = true
 turul-rt-tokio.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-test = { workspace = true }

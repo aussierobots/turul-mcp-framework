@@ -48,5 +48,7 @@ postgres = ["sqlx"]
 dynamodb = ["aws-config", "aws-sdk-dynamodb"]
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["native"] }
+turul-rt-native.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }

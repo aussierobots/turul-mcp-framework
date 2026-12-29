@@ -147,6 +147,12 @@ jobs:
         run: cargo clippy -p turul-mcp-bench --bins -- -D warnings
       - name: Client-using examples (not in default-members)
         run: cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
+      - name: Parts that need Tokio refuse another backend
+        run: |
+          for store in session task server-state; do
+            cargo test -p "turul-mcp-$store-storage" --features sqlite,postgres,dynamodb --test needs_tokio
+          done
+          cargo test -p turul-mcp-client --features oauth-client-credentials --test needs_tokio
       - name: Server wire suites on the turul-rt native backend
         env:
           TURUL_TEST_BACKEND: native

@@ -808,6 +808,12 @@ impl Transport for HttpTransport {
     async fn connect(&self) -> McpClientResult<()> {
         debug!(endpoint = %self.endpoint, "Connecting to HTTP endpoint");
 
+        self.exchange.ready()?;
+        #[cfg(all(feature = "oauth-client-credentials", not(target_arch = "wasm32")))]
+        if self.token_source.is_some() {
+            super::require_tokio("OAuth client credentials, built on reqwest,")?;
+        }
+
         // HTTP is stateless — no persistent connection to establish.
         // Real connectivity is validated by the initialize request that
         // immediately follows in McpClient::connect().

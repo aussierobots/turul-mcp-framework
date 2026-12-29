@@ -73,6 +73,12 @@ gate_default() {
   run "client-using examples (not in default-members)" cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
   run "server wire suites on the turul-rt native backend" env TURUL_TEST_BACKEND=native \
     cargo test -p turul-mcp-server --features ext-tasks,dynamic-tools,ext-skills,ext-server-card --tests
+  for store in session task server-state; do
+    run "$store stores refuse a backend other than Tokio" \
+      cargo test -p "turul-mcp-$store-storage" --features sqlite,postgres,dynamodb --test needs_tokio
+  done
+  run "client credentials refuse a backend other than Tokio" \
+    cargo test -p turul-mcp-client --features oauth-client-credentials --test needs_tokio
   run "Tasks extension (SEP-2663, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
   run "Skills extension (SEP-2640, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-skills --test ext_skills_2026
   run "Skills extension client (SEP-2640, opt-in feature)" cargo test -p turul-mcp-client --features ext-skills --test ext_skills_client_2026

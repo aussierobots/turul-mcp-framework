@@ -395,6 +395,20 @@ impl TransportFactory {
     }
 }
 
+/// Errors when `part`, which is built on reqwest, is used where there is no Tokio
+/// runtime to carry it.
+#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
+pub(crate) fn require_tokio(part: &str) -> crate::error::McpClientResult<()> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Ok(());
+    }
+    Err(TransportError::Unsupported(format!(
+        "{part} needs the Tokio backend (turul-rt-tokio); on another backend give \
+         the client an HTTP client with `McpClientBuilder::http_client`"
+    ))
+    .into())
+}
+
 /// The error for an SSE transport on wasm32, where `SseTransport` is not compiled.
 #[cfg(all(feature = "reqwest", target_arch = "wasm32"))]
 fn sse_unsupported() -> crate::error::McpClientError {

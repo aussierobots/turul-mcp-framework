@@ -55,6 +55,10 @@ impl PostgresServerStateStorage {
 
     /// Creates PostgreSQL server state storage with custom configuration.
     pub async fn with_config(config: PostgresServerStateConfig) -> Result<Self, ServerStateError> {
+        if let Some(why) = crate::needs_tokio("PostgresServerStateStorage") {
+            return Err(ServerStateError::ConfigError(why));
+        }
+
         info!(
             "Initializing PostgreSQL server state storage at {}",
             mask_db_url(&config.database_url)

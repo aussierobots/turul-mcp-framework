@@ -78,6 +78,10 @@ impl PostgresTaskStorage {
 
     /// Creates a new PostgreSQL task storage with custom configuration.
     pub async fn with_config(config: PostgresTaskConfig) -> Result<Self, TaskStorageError> {
+        if let Some(why) = crate::needs_tokio("PostgresTaskStorage") {
+            return Err(TaskStorageError::Generic(why));
+        }
+
         info!(
             "Initializing PostgreSQL task storage at {}",
             mask_db_url(&config.database_url)

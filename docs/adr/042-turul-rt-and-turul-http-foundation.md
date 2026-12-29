@@ -408,3 +408,6 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   builds on them as they are. `start_cleanup_task`, which Lambda calls, and
   `McpSession::event_sender` are hidden too. `scripts/check-public-api-types.py`
   holds required test 13.
+  The errors of section 9 are built: each store on construction, the client's
+  reqwest parts on `connect`, and `hardened_validator` when called inside a
+  turul-rt runtime that is not Tokio's, since it may be built before any runtime.

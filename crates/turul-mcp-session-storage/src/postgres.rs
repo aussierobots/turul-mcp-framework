@@ -113,6 +113,10 @@ impl PostgresSessionStorage {
     /// Returns [`PostgresError::Connection`] if connecting to the database fails, or
     /// [`PostgresError::Database`] if migration fails when `verify_tables` is true.
     pub async fn with_config(config: PostgresConfig) -> Result<Self, PostgresError> {
+        if let Some(why) = crate::needs_tokio("PostgresSessionStorage") {
+            return Err(PostgresError::Connection(why));
+        }
+
         info!(
             "Initializing PostgreSQL session storage at {}",
             mask_db_url(&config.database_url)
