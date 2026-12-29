@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.43] - 2026-12-29
+
+`turul-http-mcp-server` 0.4.18 → 0.4.19. `turul-mcp-oauth` 0.4.10 → 0.4.11,
+`turul-mcp-server` 0.4.27 → 0.4.28 and `turul-mcp-aws-lambda` 0.4.19 → 0.4.20,
+because their pins move.
+
+### Security
+
+- **The HTTP server stops reading a request body at `max_body_size`** (1 MiB by
+  default). It used to read the whole body into memory and check the size
+  afterwards, before authentication, so any client that could reach the server
+  could exhaust its memory. An oversized request is still answered with 413, now
+  without waiting for the rest of the body. This affects both spec versions.
+  A custom route receives its body as a stream and must set its own limit.
+
 ## [0.4.42] - 2026-12-29
 
 `turul-mcp-oauth` 0.4.9 → 0.4.10, `turul-mcp-client` 0.4.22 → 0.4.23,
@@ -3676,7 +3691,8 @@ turul-mcp-server = { version = "0.3.27", features = ["sqlite"] }
 - AWS Lambda support
 - 42+ working examples
 
-[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.42...HEAD
+[Unreleased]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.43...HEAD
+[0.4.43]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.42...v0.4.43
 [0.4.42]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.41...v0.4.42
 [0.4.41]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.40...v0.4.41
 [0.4.40]: https://github.com/aussierobots/turul-mcp-framework/compare/v0.4.39...v0.4.40
