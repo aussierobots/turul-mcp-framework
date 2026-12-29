@@ -13,8 +13,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use turul_mcp_ext_tasks::InMemoryTaskStore;
+use turul_mcp_ext_tasks::v2026_07_28::traits::{
+    InputDelivery, RetentionPolicy, SweepReport, TaskState, TaskStore, TaskStoreError,
+};
+use turul_mcp_ext_tasks::v2026_07_28::types::TaskStatus;
 use turul_mcp_protocol::ToolSchema;
+use turul_mcp_protocol::input_required::InputRequests;
 use turul_mcp_protocol::tools::{CallToolResult, ToolResult};
+use turul_mcp_server::ext_tasks::ExtTasksRuntime;
 use turul_mcp_server::middleware::{
     McpMiddleware, MiddlewareError, RequestContext, SessionInjection,
 };
@@ -1431,4 +1437,91 @@ async fn task_bound_to_owner_rejects_other_principal() {
         done["result"]["result"]["content"][0]["text"], "approved",
         "alice's own delivery must resume the worker: {done}"
     );
+}
+
+/// An in-memory store whose `create` takes a while to return, as a database's does.
+struct SlowCreateStore(InMemoryTaskStore);
+
+#[async_trait]
+impl TaskStore for SlowCreateStore {
+    async fn create(&self, state: TaskState) -> Result<(), TaskStoreError> {
+        self.0.create(state).await?;
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        Ok(())
+    }
+    async fn get(
+        &self,
+        task_id: &str,
+        owner: Option<&str>,
+    ) -> Result<Option<TaskState>, TaskStoreError> {
+        self.0.get(task_id, owner).await
+    }
+    async fn complete(&self, task_id: &str, result: Value) -> Result<TaskState, TaskStoreError> {
+        CREATED_TASK.set(task_id.to_string()).ok();
+        self.0.complete(task_id, result).await
+    }
+    async fn fail(&self, task_id: &str, error: Value) -> Result<TaskState, TaskStoreError> {
+        self.0.fail(task_id, error).await
+    }
+    async fn cancel(
+        &self,
+        task_id: &str,
+        owner: Option<&str>,
+    ) -> Result<Option<TaskState>, TaskStoreError> {
+        self.0.cancel(task_id, owner).await
+    }
+    async fn require_input(
+        &self,
+        task_id: &str,
+        requests: InputRequests,
+        request_state: Option<String>,
+    ) -> Result<TaskState, TaskStoreError> {
+        self.0.require_input(task_id, requests, request_state).await
+    }
+    async fn provide_input(
+        &self,
+        task_id: &str,
+        owner: Option<&str>,
+        responses: HashMap<String, Value>,
+    ) -> Result<InputDelivery, TaskStoreError> {
+        self.0.provide_input(task_id, owner, responses).await
+    }
+    async fn sweep(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+        policy: &RetentionPolicy,
+    ) -> Result<SweepReport, TaskStoreError> {
+        self.0.sweep(now, policy).await
+    }
+}
+
+/// The task that `SlowCreateStore` completed.
+static CREATED_TASK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// A client that disconnects drops its request's future. When that happens while the task is
+/// being written, the task still gets its worker; it is not left `working` for ever.
+#[tokio::test]
+async fn a_request_dropped_while_its_task_is_written_leaves_a_task_that_completes() {
+    let store = Arc::new(SlowCreateStore(InMemoryTaskStore::new()));
+    let runtime = Arc::new(ExtTasksRuntime::new(store.clone()));
+    let request =
+        runtime.create_and_spawn(Arc::new(SlowDoubleTool::new()), json!({ "n": 4 }), None);
+    tokio::time::timeout(Duration::from_millis(50), request)
+        .await
+        .expect_err("the request must be dropped before its task is written");
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while CREATED_TASK.get().is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the task was written and no worker completed it"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let state = store
+        .get(CREATED_TASK.get().unwrap(), None)
+        .await
+        .expect("store")
+        .expect("the task");
+    assert_eq!(state.status, TaskStatus::Completed);
 }
