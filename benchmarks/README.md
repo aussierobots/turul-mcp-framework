@@ -42,5 +42,9 @@ benchmarks/run.py measure "$bins" rates.json out.tsv
 benchmarks/run.py summary out.tsv
 ```
 
+`BENCH_BACKEND=native` measures the server on turul-rt's native backend, with the
+same 4 workers. The client of `client-call` stays on Tokio. There a shortfall of the
+rate is recorded in the `achieved_per_s` column rather than failing the run.
+
 `RUNS=1 WARM_S=0.5 MEASURE_S=1` checks the harness in under a minute. Its figures are
 not a baseline.

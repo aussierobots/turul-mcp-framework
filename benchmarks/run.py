@@ -175,7 +175,11 @@ def load(bins, operation, rate, warm, seconds, searching=False):
             "probe_p50_us": probed["p50_us"], "probe_p99_us": probed["p99_us"]}
     for what, got, wanted in [(operation, row, rate), ("probe", probed, PROBE_RATE)]:
         if not searching and got["achieved_per_s"] < 0.99 * wanted:
-            sys.exit(f"{what}: {got['achieved_per_s']:.0f} a second of {wanted}; this is not a baseline")
+            short = f"{what}: {got['achieved_per_s']:.0f} a second of {wanted}"
+            # Another backend not keeping up with Tokio's rate is a result, and is recorded.
+            if os.environ.get("BENCH_BACKEND", "tokio") == "tokio":
+                sys.exit(f"{short}; this is not a baseline")
+            print(short, file=sys.stderr)
     return row
 
 
@@ -214,6 +218,7 @@ def environment(bins):
         "rustc": run("rustc", "--version"), "oha": run("oha", "--version"), "kernel": platform.release(),
         "processor": re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text())[1],
         "governor": governor.read_text().strip() if governor.exists() else "unknown",
+        "backend": os.environ.get("BENCH_BACKEND", "tokio"),
         "server_cpus": SERVER_CPUS, "load_cpus": LOAD_CPUS, "server_workers": WORKERS,
         "warm_s": WARM_S, "measure_s": MEASURE_S, "runs": RUNS, "load_average_before": os.getloadavg(),
         "sha256": {b: hashlib.sha256((bins / b).read_bytes()).hexdigest() for b in ["bench-server", "bench-load"]},

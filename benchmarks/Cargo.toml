@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt = { workspace = true, features = ["native", "tokio"] }
 turul-mcp-server = { workspace = true, features = ["ext-tasks"] }
 turul-http-mcp-server.workspace = true
 turul-mcp-client.workspace = true

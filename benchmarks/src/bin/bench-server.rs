@@ -162,8 +162,27 @@ impl turul_mcp_server::McpCompletion for Languages {
     }
 }
 
+/// `BENCH_BACKEND=native` serves on the native backend, Tokio otherwise.
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    match std::env::var("BENCH_BACKEND").as_deref() {
+        Err(_) | Ok("tokio") => on_tokio(),
+        Ok("native") => on_native(),
+        Ok(other) => Err(format!("BENCH_BACKEND is `tokio` or `native`, not `{other}`").into()),
+    }
+}
+
 #[turul_rt::main(backend = "tokio")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn on_tokio() -> Result<(), Box<dyn std::error::Error>> {
+    serve().await
+}
+
+// Tokio takes its worker count from TOKIO_WORKER_THREADS, which run.py sets to 4.
+#[turul_rt::main(backend = "native", worker_threads = 4)]
+async fn on_native() -> Result<(), Box<dyn std::error::Error>> {
+    serve().await
+}
+
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into()).await?;
     let addr = listener.local_addr()?;
     let server = McpServer::builder()
