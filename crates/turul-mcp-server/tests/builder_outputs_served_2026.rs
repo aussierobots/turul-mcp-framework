@@ -12,7 +12,7 @@ use turul_mcp_protocol::resources::{ResourceContent, TextResourceContents};
 use turul_mcp_server::prelude::*;
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let static_resource = ResourceBuilder::new("file:///builder/readme.md")
         .name("readme")
@@ -48,13 +48,10 @@ async fn start_server() -> String {
         .resource(static_resource)
         .resource(dynamic_resource)
         .prompt(prompt)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -89,7 +86,7 @@ async fn post(url: &str, method: &str, name: Option<&str>, mut params: Value) ->
         .expect("json body")
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resource_builder_static_content_is_listed_and_read() {
     let url = start_server().await;
     let list = post(&url, "resources/list", None, json!({})).await;
@@ -110,7 +107,7 @@ async fn resource_builder_static_content_is_listed_and_read() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn resource_builder_read_fn_content_item_meta_reaches_the_wire() {
     let url = start_server().await;
     let uri = "test://builder/dynamic";
@@ -124,7 +121,7 @@ async fn resource_builder_read_fn_content_item_meta_reaches_the_wire() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompt_builder_output_is_listed_and_rendered_with_arguments() {
     let url = start_server().await;
     let list = post(&url, "prompts/list", None, json!({})).await;

@@ -22,7 +22,7 @@ impl Greet {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prelude_alone_registers_macro_tools() {
     McpServer::builder()
         .name("prelude-only")

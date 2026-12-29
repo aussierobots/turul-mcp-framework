@@ -140,7 +140,7 @@ impl McpResource for WeatherView {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let refresh = ToolBuilder::new("refresh_weather")
         .description("Refresh the weather view")
@@ -162,13 +162,10 @@ async fn start_server() -> String {
         .tool(WeatherTool::new())
         .tool(refresh)
         .resource(WeatherView)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -206,7 +203,7 @@ async fn post(url: &str, method: &str, name: Option<&str>, params: Value) -> Val
         .expect("json body")
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn adr028_server_declares_ui_extension_via_extension_capability() {
     let url = start_server().await;
     let body = post(
@@ -225,7 +222,7 @@ async fn adr028_server_declares_ui_extension_via_extension_capability() {
 
 /// Visibility filtering is a host duty (apps-2026-01-26 §Visibility); the
 /// server lists app-only tools because apps call them through `tools/call`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn apps_visibility_is_a_host_duty_server_lists_app_only_tools_with_ui_meta() {
     let url = start_server().await;
     let body = post(
@@ -252,7 +249,7 @@ async fn apps_visibility_is_a_host_duty_server_lists_app_only_tools_with_ui_meta
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn apps_ui_resource_reads_with_mcp_app_mime_and_content_item_ui_meta() {
     let url = start_server().await;
     let body = post(
@@ -279,7 +276,7 @@ async fn apps_ui_resource_reads_with_mcp_app_mime_and_content_item_ui_meta() {
 
 /// The tool reads the per-request client capability and returns text
 /// `content` whether or not the host renders views.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn apps_graceful_degradation_tool_returns_text_content_with_or_without_ui_capability() {
     let url = start_server().await;
     let call = |caps: Value| {

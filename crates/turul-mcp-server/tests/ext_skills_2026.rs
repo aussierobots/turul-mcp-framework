@@ -54,16 +54,13 @@ fn catalog(entries: Vec<SkillEntry>) -> SkillCatalog {
 }
 
 async fn start(builder: McpServerBuilder) -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = builder
         .name("ext-skills-2026")
         .version("0.0.0")
-        .listener(listener)
         .build()
         .expect("build");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -120,7 +117,7 @@ async fn list_all(url: &str) -> Vec<Value> {
 }
 
 /// S-G1 / §7: discover declares the extension (`directoryRead: true`) and `resources`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g1_discover_advertises_skills_and_resources() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let r = post(&url, "server/discover", None, json!({ "_meta": meta() })).await;
@@ -134,7 +131,7 @@ async fn s_g1_discover_advertises_skills_and_resources() {
 }
 
 /// S-G1: the declaration forces `resources` even when no skill is served yet.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g1_empty_catalog_still_declares_resources() {
     let url = start(McpServer::builder().with_ext_skills(SkillCatalog::new())).await;
     let r = post(&url, "server/discover", None, json!({ "_meta": meta() })).await;
@@ -151,7 +148,7 @@ async fn s_g1_empty_catalog_still_declares_resources() {
 
 /// SEP-2133 default-off: a build that never calls `with_ext_skills` advertises
 /// nothing and does not answer `skills/*`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn default_build_advertises_nothing() {
     let url = start(McpServer::builder()).await;
     let r = post(&url, "server/discover", None, json!({ "_meta": meta() })).await;
@@ -167,7 +164,7 @@ async fn default_build_advertises_nothing() {
 
 /// S-G2: pagination never splits an entry; every page is `complete` with cache
 /// fields; an unknown cursor is `-32602`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g2_list_paginates_atomic_entries() {
     let names: Vec<String> = (0..60).map(|i| format!("s{i:02}")).collect();
     let entries = names
@@ -207,7 +204,7 @@ async fn s_g2_list_paginates_atomic_entries() {
 /// S-G2: `skills/get` answers for a served skill (here one beyond the first
 /// page), is `complete` with cache fields and no cursor; an unknown URI, a
 /// supporting-file URI and missing `_meta` are `-32602`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g2_get_by_uri_and_unknown_is_invalid_params() {
     let entries = (0..60)
         .map(|i| entry(&[], &format!("s{i:02}"), vec![]))
@@ -249,7 +246,7 @@ async fn s_g2_get_by_uri_and_unknown_is_invalid_params() {
 
 /// S-G4 / S-G6: every manifest URI is readable, and the bytes read (text or
 /// blob) have exactly the manifest's digest and size.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g6_read_bytes_match_manifest() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let skills = list_all(&url).await;
@@ -282,7 +279,7 @@ async fn s_g6_read_bytes_match_manifest() {
 
 /// Resource Metadata: SKILL.md is `text/markdown` with the frontmatter name and
 /// description.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn skill_md_resource_metadata() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let r = post(&url, "resources/list", None, json!({ "_meta": meta() })).await;
@@ -309,7 +306,7 @@ async fn skill_md_resource_metadata() {
 
 /// Nested Skills: publication is flat; the enclosing manifest lists the nested
 /// SKILL.md as a supporting file.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn nested_skill_publishes_flat() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let skills = list_all(&url).await;
@@ -332,7 +329,7 @@ async fn nested_skill_publishes_flat() {
 
 /// A manifest URI the read policy would reject is refused at
 /// build, and the error names the file.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn q10_blocklisted_manifest_uri_refused_at_build() {
     for (rel, uri) in [
         ("etc/config.md", "skill://tool/etc/config.md"),
@@ -352,7 +349,7 @@ async fn q10_blocklisted_manifest_uri_refused_at_build() {
 }
 
 /// A URI two entries list with different bytes fails the build.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn one_uri_one_content_conflicting_digest_refused() {
     let stale = entry(
         &["acme"],
@@ -411,7 +408,7 @@ impl McpResource for Plain {
 
 /// Another resource at a skill file's URI — registered before or
 /// after `with_ext_skills` — fails the build.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn one_uri_one_content_foreign_resource_refused() {
     const URI: &str = "skill://acme/outer/references/GUIDE.md";
     let before = McpServer::builder()
@@ -452,7 +449,7 @@ fn child_uris(r: &Value) -> Vec<String> {
 }
 
 /// §7 (:63): declaring `directoryRead` is what commits the server to the method.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g7_capability_declares_directory_read() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let r = post(&url, "server/discover", None, json!({ "_meta": meta() })).await;
@@ -464,7 +461,7 @@ async fn s_g7_capability_declares_directory_read() {
 
 /// §7 (:556-560): direct children only; files carry their `resources/list`
 /// metadata, subdirectories are `inode/directory`; not recursive.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g7_directory_read_lists_direct_children() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let r = dir_read(&url, "skill://acme/outer", None).await;
@@ -506,7 +503,7 @@ async fn s_g7_directory_read_lists_direct_children() {
 
 /// §7 (:562): every directory in the namespace answers — roots and every
 /// subdirectory, nested skills included; descending reaches every file.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g7_every_directory_is_readable() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let mut seen_files = Vec::new();
@@ -542,7 +539,7 @@ async fn s_g7_every_directory_is_readable() {
 }
 
 /// §7 (:556): an unknown URI, a file URI and a non-skill URI are -32602.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g7_non_directory_is_invalid_params() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     for uri in [
@@ -557,7 +554,7 @@ async fn s_g7_non_directory_is_invalid_params() {
 }
 
 /// §7 (:560): pagination mirrors resources/list; an unknown cursor is -32602.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g7_paginates() {
     let files = (0..120)
         .map(|i| SkillFile::new(format!("t/f{i:03}.md"), "x"))
@@ -580,7 +577,7 @@ async fn s_g7_paginates() {
 }
 
 /// §7 (:520): directory resources are not added to resources/list.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn s_g7_directories_not_in_resources_list() {
     let url = start(McpServer::builder().with_ext_skills(catalog(nested_fixture()))).await;
     let listed = post(&url, "resources/list", None, json!({ "_meta": meta() })).await;
@@ -621,7 +618,7 @@ fn dynamic_catalog() -> SkillCatalog {
 }
 
 /// §8 (:231): a generated skill's entry publishes `resources: "dynamic"`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dynamic_entry_publishes_dynamic_resources() {
     let url = start(McpServer::builder().with_ext_skills(dynamic_catalog())).await;
     let g = post(
@@ -642,7 +639,7 @@ async fn dynamic_entry_publishes_dynamic_resources() {
 }
 
 /// §8 / S-G3 (:210): a generated entry's frontmatter equals the generated SKILL.md's.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dynamic_frontmatter_matches_generated_skill_md() {
     let url = start(McpServer::builder().with_ext_skills(dynamic_catalog())).await;
     let g = post(
@@ -660,7 +657,7 @@ async fn dynamic_frontmatter_matches_generated_skill_md() {
 }
 
 /// §8: reads regenerate and serve the bytes at that URI, multi-segment paths included.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dynamic_read_serves_generated_bytes() {
     let url = start(McpServer::builder().with_ext_skills(dynamic_catalog())).await;
     let uri = "skill://reports/daily/data/sub/today.md";
@@ -704,7 +701,7 @@ async fn dynamic_read_serves_generated_bytes() {
 }
 
 /// §8: a file the generator does not produce is -32602.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dynamic_unknown_file_is_invalid_params() {
     let url = start(McpServer::builder().with_ext_skills(dynamic_catalog())).await;
     let uri = "skill://reports/daily/data/nope.md";
@@ -719,7 +716,7 @@ async fn dynamic_unknown_file_is_invalid_params() {
 }
 
 /// §8 (:584): for a dynamic skill, directory reads are how its files are discovered.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dynamic_directory_read_discovers_files() {
     let url = start(McpServer::builder().with_ext_skills(dynamic_catalog())).await;
     let root = dir_read(&url, "skill://reports/daily", None).await;
@@ -740,7 +737,7 @@ async fn dynamic_directory_read_discovers_files() {
 }
 
 /// §8: a dynamic skill may not overlap another skill's directory, either way.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn dynamic_overlapping_paths_refused_at_build() {
     struct At(&'static [&'static str], &'static str);
     #[async_trait::async_trait]

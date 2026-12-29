@@ -471,6 +471,14 @@ pub enum SyncResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Spawns as the server of this build does.
+    #[cfg(feature = "protocol-2025-11-25")]
+    use tokio::spawn;
+    #[cfg(feature = "protocol-2026-07-28")]
+    fn spawn(future: impl Future<Output = ()> + Send + 'static) -> turul_rt_core::JoinHandle<()> {
+        turul_rt_core::RuntimeHandle::current().spawn(future)
+    }
     use async_trait::async_trait;
     use serde_json::Value;
     use turul_mcp_builders::prelude::*;
@@ -1087,7 +1095,11 @@ mod tests {
         assert_eq!(stored_fp, Some(registry.fingerprint().await));
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_polling_detects_external_fingerprint_change() {
         let storage = test_storage();
         let registry = Arc::new(ToolRegistry::new(
@@ -1118,7 +1130,7 @@ mod tests {
             .unwrap();
 
         // Start polling with very short interval
-        let handle = tokio::spawn(Arc::clone(&registry).poll(std::time::Duration::from_millis(50)));
+        let handle = spawn(Arc::clone(&registry).poll(std::time::Duration::from_millis(50)));
 
         // Wait for poll to detect change
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
@@ -1145,7 +1157,11 @@ mod tests {
         handle.abort();
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_polling_noop_when_fingerprints_match() {
         let storage = test_storage();
         let registry = Arc::new(ToolRegistry::new(
@@ -1159,7 +1175,7 @@ mod tests {
         let initial_fp = registry.fingerprint().await;
 
         // Start polling — fingerprints match, so nothing should change
-        let handle = tokio::spawn(Arc::clone(&registry).poll(std::time::Duration::from_millis(50)));
+        let handle = spawn(Arc::clone(&registry).poll(std::time::Duration::from_millis(50)));
 
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
 

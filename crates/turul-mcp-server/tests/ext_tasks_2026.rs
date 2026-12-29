@@ -20,7 +20,6 @@ use turul_mcp_ext_tasks::v2026_07_28::types::TaskStatus;
 use turul_mcp_protocol::ToolSchema;
 use turul_mcp_protocol::input_required::InputRequests;
 use turul_mcp_protocol::tools::{CallToolResult, ToolResult};
-use turul_mcp_server::ext_tasks::ExtTasksRuntime;
 use turul_mcp_server::middleware::{
     McpMiddleware, MiddlewareError, RequestContext, SessionInjection,
 };
@@ -305,20 +304,17 @@ impl McpTool for GatherThenTaskTool {
 /// Like [`start_server`] but over a caller-supplied store, so two servers can
 /// share one — the whole point of a durable backend.
 async fn start_server_with_store(store: Arc<InMemoryTaskStore>) -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("ext-tasks-2026-shared-store")
         .version("0.4.0")
         .with_ext_tasks(store)
         .ext_task_tool(ApprovalTool::new())
-        .listener(listener)
         .build()
         .expect("build server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -332,7 +328,7 @@ async fn start_server_with_store(store: Arc<InMemoryTaskStore>) -> String {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("ext-tasks-2026-test")
@@ -348,13 +344,10 @@ async fn start_server() -> String {
             GatherThenTaskTool::new(),
             ExtTaskElection::required().with_mrtr_first(),
         )
-        .listener(listener)
         .build()
         .expect("build server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -400,7 +393,7 @@ impl McpMiddleware for TestPrincipalMiddleware {
 /// Same server as [`start_server`] but with [`TestPrincipalMiddleware`]
 /// installed, so `tasks/*` requests carry a caller principal.
 async fn start_server_with_principals() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("ext-tasks-2026-owner-test")
@@ -409,13 +402,10 @@ async fn start_server_with_principals() -> String {
         .ext_task_tool(SlowDoubleTool::new())
         .ext_task_tool(ApprovalTool::new())
         .middleware(Arc::new(TestPrincipalMiddleware))
-        .listener(listener)
         .build()
         .expect("build server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -663,7 +653,7 @@ async fn poll_until_terminal(url: &str, task_id: &str) -> Value {
 /// The two phases must stay independently typed for the client (SEP line 940):
 /// round 1 carries no `taskId`, round 2 carries no `requestState` or
 /// `inputRequests`, and the MRTR phase's keys do not leak into the task's own.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn mrtr_resolves_synchronously_before_the_task_is_minted() {
     let url = start_server().await;
 
@@ -771,7 +761,7 @@ async fn mrtr_resolves_synchronously_before_the_task_is_minted() {
 /// mints on the very first call and resolves its input over `tasks/update`.
 /// Both flows are legitimate per SEP-2663; this pins that adding the new one
 /// did not quietly redirect the existing one.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn without_mrtr_first_a_tool_still_mints_on_the_first_call() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "needs_approval", json!({}), true).await;
@@ -814,7 +804,7 @@ async fn park_needs_approval(url: &str) -> String {
 /// actionable. Pinned by the conformance check
 /// `tasks-result-type-complete-on-non-task-responses`, which sends exactly
 /// this and requires `resultType: "complete"`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn tasks_update_ignores_a_key_the_task_is_not_waiting_on() {
     let url = start_server().await;
     let task_id = park_needs_approval(&url).await;
@@ -854,7 +844,7 @@ async fn tasks_update_ignores_a_key_the_task_is_not_waiting_on() {
 /// The other half of the same decision: a malformed response for a key the
 /// task IS waiting on genuinely blocks the round, so it is an error — and the
 /// error names the key, which the old whole-params rejection could not do.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn tasks_update_rejects_a_malformed_response_for_an_outstanding_key() {
     let url = start_server().await;
     let task_id = park_needs_approval(&url).await;
@@ -892,7 +882,7 @@ async fn tasks_update_rejects_a_malformed_response_for_an_outstanding_key() {
 /// so a `tasks/update` landing on the wrong instance was simply lost: the
 /// task would sit in `input_required` forever. That is the regression this
 /// pins.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_task_parked_on_one_server_is_resumed_via_another() {
     let store = Arc::new(InMemoryTaskStore::new());
     let server_a = start_server_with_store(store.clone()).await;
@@ -947,7 +937,7 @@ async fn a_task_parked_on_one_server_is_resumed_via_another() {
 }
 
 /// server/discover advertises the extension when a store is configured.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn discover_advertises_the_tasks_extension() {
     let url = start_server().await;
     let (status, body) = post(
@@ -970,7 +960,7 @@ async fn discover_advertises_the_tasks_extension() {
 /// Declared extension → CreateTaskResult (resultType "task", durable before
 /// response) → poll to completed; the result is what the sync call would
 /// have returned.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn declared_call_returns_task_and_polls_to_completion() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "slow_double", json!({ "n": 21 }), true).await;
@@ -996,7 +986,7 @@ async fn declared_call_returns_task_and_polls_to_completion() {
 
 /// Progressive enhancement: same tool, extension NOT declared → ordinary
 /// synchronous CallToolResult.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn undeclared_call_runs_synchronously() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "slow_double", json!({ "n": 4 }), false).await;
@@ -1010,7 +1000,7 @@ async fn undeclared_call_runs_synchronously() {
 
 /// A task-REQUIRED tool without the declared extension → -32021 with the
 /// upstream overview's exact data shape.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn required_tool_without_extension_is_32021() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "must_be_task", json!({}), false).await;
@@ -1024,7 +1014,7 @@ async fn required_tool_without_extension_is_32021() {
 
 /// input_required ⇄ tasks/update round trip: the worker parks on the tool's
 /// MRTR demand and resumes with the delivered responses.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn input_required_round_trip_via_tasks_update() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "needs_approval", json!({}), true).await;
@@ -1083,7 +1073,7 @@ async fn input_required_round_trip_via_tasks_update() {
 
 /// tasks/cancel mid-working → cancelled (cooperative); cancelling a terminal
 /// task still acks.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn cancel_flips_working_to_cancelled_and_acks_terminal() {
     let url = start_server().await;
     let (_, body) = call_tool(&url, "slow_double", json!({ "n": 1 }), true).await;
@@ -1122,7 +1112,7 @@ async fn cancel_flips_working_to_cancelled_and_acks_terminal() {
 }
 
 /// Unknown taskId → -32602.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn unknown_task_id_is_invalid_params() {
     let url = start_server().await;
     let (status, body) = post(
@@ -1140,7 +1130,7 @@ async fn unknown_task_id_is_invalid_params() {
 }
 
 /// Task IDs are bearer-token-grade: 32 hex chars of UUIDv4, not enumerable.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn task_ids_are_unguessable_uuids() {
     let url = start_server().await;
     let (_, a) = call_tool(&url, "slow_double", json!({ "n": 1 }), true).await;
@@ -1156,7 +1146,7 @@ async fn task_ids_are_unguessable_uuids() {
 /// `notifications/tasks` rides `subscriptions/listen` filtered by `taskIds`:
 /// the matching task's terminal notification arrives; the ack echoes the
 /// honored taskIds.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn task_notifications_ride_listen_filtered_by_task_id() {
     let url = start_server().await;
 
@@ -1240,7 +1230,7 @@ async fn task_notifications_ride_listen_filtered_by_task_id() {
 /// stream for a task. The tool emits both while running as a task, with a
 /// progress token and a log level on the call, and the stream must carry
 /// neither — only the ack and the task's own `notifications/tasks`.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn progress_and_message_never_ride_a_task_listen_stream() {
     let url = start_server().await;
 
@@ -1322,7 +1312,7 @@ async fn progress_and_message_never_ride_a_task_listen_stream() {
 /// tasks.md §Task Status Notifications: a client that requests `taskIds`
 /// without declaring the extension MUST get `-32021` naming the missing
 /// capability, not a stream that silently drops the filter.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn listen_task_ids_without_declaration_is_32021() {
     let url = start_server().await;
     let resp = reqwest::Client::new()
@@ -1357,7 +1347,7 @@ async fn listen_task_ids_without_declaration_is_32021() {
 /// MUST NOT be readable, updatable, or cancellable by `bob` — each attempt
 /// must fail exactly like an unknown task id (masking existence), and none
 /// of bob's attempts may actually mutate alice's task.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn task_bound_to_owner_rejects_other_principal() {
     let url = start_server_with_principals().await;
 
@@ -1440,12 +1430,18 @@ async fn task_bound_to_owner_rejects_other_principal() {
 }
 
 /// An in-memory store whose `create` takes a while to return, as a database's does.
-struct SlowCreateStore(InMemoryTaskStore);
+#[derive(Default)]
+struct SlowCreateStore {
+    tasks: InMemoryTaskStore,
+    /// Told once the task is in the store and `create` has not returned.
+    written: tokio::sync::Notify,
+}
 
 #[async_trait]
 impl TaskStore for SlowCreateStore {
     async fn create(&self, state: TaskState) -> Result<(), TaskStoreError> {
-        self.0.create(state).await?;
+        self.tasks.create(state).await?;
+        self.written.notify_one();
         tokio::time::sleep(Duration::from_millis(200)).await;
         Ok(())
     }
@@ -1454,21 +1450,21 @@ impl TaskStore for SlowCreateStore {
         task_id: &str,
         owner: Option<&str>,
     ) -> Result<Option<TaskState>, TaskStoreError> {
-        self.0.get(task_id, owner).await
+        self.tasks.get(task_id, owner).await
     }
     async fn complete(&self, task_id: &str, result: Value) -> Result<TaskState, TaskStoreError> {
         CREATED_TASK.set(task_id.to_string()).ok();
-        self.0.complete(task_id, result).await
+        self.tasks.complete(task_id, result).await
     }
     async fn fail(&self, task_id: &str, error: Value) -> Result<TaskState, TaskStoreError> {
-        self.0.fail(task_id, error).await
+        self.tasks.fail(task_id, error).await
     }
     async fn cancel(
         &self,
         task_id: &str,
         owner: Option<&str>,
     ) -> Result<Option<TaskState>, TaskStoreError> {
-        self.0.cancel(task_id, owner).await
+        self.tasks.cancel(task_id, owner).await
     }
     async fn require_input(
         &self,
@@ -1476,7 +1472,9 @@ impl TaskStore for SlowCreateStore {
         requests: InputRequests,
         request_state: Option<String>,
     ) -> Result<TaskState, TaskStoreError> {
-        self.0.require_input(task_id, requests, request_state).await
+        self.tasks
+            .require_input(task_id, requests, request_state)
+            .await
     }
     async fn provide_input(
         &self,
@@ -1484,31 +1482,42 @@ impl TaskStore for SlowCreateStore {
         owner: Option<&str>,
         responses: HashMap<String, Value>,
     ) -> Result<InputDelivery, TaskStoreError> {
-        self.0.provide_input(task_id, owner, responses).await
+        self.tasks.provide_input(task_id, owner, responses).await
     }
     async fn sweep(
         &self,
         now: chrono::DateTime<chrono::Utc>,
         policy: &RetentionPolicy,
     ) -> Result<SweepReport, TaskStoreError> {
-        self.0.sweep(now, policy).await
+        self.tasks.sweep(now, policy).await
     }
 }
 
 /// The task that `SlowCreateStore` completed.
 static CREATED_TASK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// A client that disconnects drops its request's future. When that happens while the task is
-/// being written, the task still gets its worker; it is not left `working` for ever.
-#[tokio::test]
+/// A client disconnects while its task is being written. The task still gets its worker; it
+/// is not left `working` for ever.
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_request_dropped_while_its_task_is_written_leaves_a_task_that_completes() {
-    let store = Arc::new(SlowCreateStore(InMemoryTaskStore::new()));
-    let runtime = Arc::new(ExtTasksRuntime::new(store.clone()));
-    let request =
-        runtime.create_and_spawn(Arc::new(SlowDoubleTool::new()), json!({ "n": 4 }), None);
-    tokio::time::timeout(Duration::from_millis(50), request)
-        .await
-        .expect_err("the request must be dropped before its task is written");
+    let store = Arc::new(SlowCreateStore::default());
+    let (listener, port) = common::bind().await;
+    let server = McpServer::builder()
+        .name("ext-tasks-2026-disconnect")
+        .version("0.4.0")
+        .with_ext_tasks(store.clone())
+        .ext_task_tool(SlowDoubleTool::new())
+        .build()
+        .expect("build server");
+    common::serve(server, listener).await;
+    let url = format!("http://127.0.0.1:{port}/mcp");
+
+    tokio::select! {
+        reply = call_tool(&url, "slow_double", json!({ "n": 4 }), true) => {
+            panic!("answered before the task was written: {reply:?}")
+        }
+        () = store.written.notified() => {}
+    }
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
     while CREATED_TASK.get().is_none() {

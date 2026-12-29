@@ -98,6 +98,7 @@ impl Default for ServerConfig {
     }
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
 /// A socket the caller bound before the server starts.
 ///
 /// `HttpMcpServer::run` serves on it instead of binding `bind_address`, so a
@@ -106,6 +107,7 @@ impl Default for ServerConfig {
 #[derive(Clone, Debug)]
 pub struct PreboundListener(Arc<std::sync::Mutex<Option<std::net::TcpListener>>>);
 
+#[cfg(feature = "protocol-2025-11-25")]
 impl PreboundListener {
     /// Wrap a bound listener.
     pub fn new(listener: std::net::TcpListener) -> Self {
@@ -139,6 +141,7 @@ pub struct HttpMcpServerBuilder {
     tool_fingerprint: Option<String>,
     tool_notifier: Option<Arc<dyn crate::ToolChangeNotifier>>,
     server_info: Option<turul_mcp_protocol::Implementation>,
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<PreboundListener>,
 }
 
@@ -156,6 +159,7 @@ impl HttpMcpServerBuilder {
             tool_fingerprint: None,
             server_info: None,
             tool_notifier: None,
+            #[cfg(feature = "protocol-2025-11-25")]
             listener: None,
         }
     }
@@ -177,6 +181,7 @@ impl HttpMcpServerBuilder {
             tool_fingerprint: None,
             server_info: None,
             tool_notifier: None,
+            #[cfg(feature = "protocol-2025-11-25")]
             listener: None,
         }
     }
@@ -225,6 +230,7 @@ impl HttpMcpServerBuilder {
         self
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Serves on a socket the caller has already bound. Sets
     /// `bind_address` to its local address. Use this, not a dropped
     /// `127.0.0.1:0` listener, to start a server on a free port.
@@ -232,6 +238,7 @@ impl HttpMcpServerBuilder {
         self.prebound_listener(PreboundListener::new(listener))
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Serves on a [`PreboundListener`]; the form `turul-mcp-server`
     /// passes through. Sets `bind_address` to its local address.
     pub fn prebound_listener(mut self, listener: PreboundListener) -> Self {
@@ -396,6 +403,7 @@ impl HttpMcpServerBuilder {
             tool_fingerprint: self.tool_fingerprint,
             #[cfg(feature = "protocol-2025-11-25")]
             tool_notifier: self.tool_notifier,
+            #[cfg(feature = "protocol-2025-11-25")]
             listener: self.listener,
         }
     }
@@ -428,6 +436,7 @@ pub struct HttpMcpServer {
     #[cfg(feature = "protocol-2025-11-25")]
     tool_notifier: Option<Arc<dyn crate::ToolChangeNotifier>>,
     // Caller-bound socket, taken on the first run
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<PreboundListener>,
 }
 
@@ -751,6 +760,7 @@ mod tests {
 
     /// The server serves on the caller's bound socket and reports
     /// its address as `bind_address`.
+    #[cfg(feature = "protocol-2025-11-25")]
     #[tokio::test]
     async fn prebound_listener_serves_on_the_given_socket() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

@@ -79,19 +79,16 @@ impl McpTool for ExecuteSqlTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("mcp-param-2026-test")
         .version("0.4.0")
         .tool(ExecuteSqlTool::new())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -144,7 +141,7 @@ async fn call_execute_sql(
     (status, body)
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn matching_param_header_passes_validation() {
     let url = start_server().await;
     let (status, body) = call_execute_sql(&url, "us-west1", Some("us-west1")).await;
@@ -155,7 +152,7 @@ async fn matching_param_header_passes_validation() {
     assert!(text.contains("ran in us-west1"), "{body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn base64_encoded_param_header_decodes_and_matches() {
     let url = start_server().await;
     // " padded " encodes to the spec's example sentinel form.
@@ -166,7 +163,7 @@ async fn base64_encoded_param_header_decodes_and_matches() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn omitted_param_header_with_body_value_is_rejected() {
     let url = start_server().await;
     let (status, body) = call_execute_sql(&url, "us-west1", None).await;
@@ -177,7 +174,7 @@ async fn omitted_param_header_with_body_value_is_rejected() {
     assert_eq!(body["error"]["code"], -32020, "{body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn mismatched_param_header_is_rejected() {
     let url = start_server().await;
     let (status, body) = call_execute_sql(&url, "us-west1", Some("eu-central1")).await;
@@ -238,19 +235,16 @@ impl McpTool for ShardTool {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn integer_params_compare_numerically() {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mcp-param-numeric")
         .version("0.4.0")
         .tool(ShardTool::new())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {

@@ -375,6 +375,11 @@ impl Drop for ListenRegistration {
 }
 
 impl StreamableHttpHandler {
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn stream_manager(&self) -> Arc<crate::StreamManager> {
+        Arc::clone(&self.stream_manager)
+    }
+
     /// Creates a handler from the server configuration, JSON-RPC dispatcher, session storage, stream manager, advertised server capabilities, middleware stack and optional tool fingerprint.
     pub fn new(
         config: Arc<ServerConfig>,

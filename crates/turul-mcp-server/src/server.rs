@@ -145,6 +145,7 @@ pub struct McpServer {
     #[cfg(feature = "http")]
     bind_address: SocketAddr,
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<turul_http_mcp_server::PreboundListener>,
     #[cfg(feature = "http")]
     mcp_path: String,
@@ -230,7 +231,9 @@ impl McpServer {
             Arc<dyn turul_mcp_server_state_storage::ServerStateStorage>,
         >,
         #[cfg(feature = "http")] bind_address: SocketAddr,
-        #[cfg(feature = "http")] listener: Option<turul_http_mcp_server::PreboundListener>,
+        #[cfg(all(feature = "http", feature = "protocol-2025-11-25"))] listener: Option<
+            turul_http_mcp_server::PreboundListener,
+        >,
         #[cfg(feature = "http")] mcp_path: String,
         #[cfg(feature = "http")] enable_cors: bool,
         #[cfg(feature = "http")] enable_sse: bool,
@@ -331,6 +334,7 @@ impl McpServer {
             #[cfg(feature = "http")]
             bind_address,
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             listener,
             #[cfg(feature = "http")]
             mcp_path,
@@ -623,6 +627,7 @@ impl McpServer {
         if let Some(policy) = self.origin_policy.clone() {
             builder = builder.origin_policy(policy);
         }
+        #[cfg(feature = "protocol-2025-11-25")]
         if let Some(ref listener) = self.listener {
             builder = builder.prebound_listener(listener.clone());
         }

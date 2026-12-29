@@ -140,7 +140,7 @@ impl turul_mcp_server::McpResource for BadBlobResource {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("wire-edges-2026")
@@ -151,13 +151,10 @@ async fn start_server() -> String {
         .prompt(TitledPrompt)
         .resource(BadBlobResource)
         .test_mode() // resource security allowlist off — the blob test targets encoding, not ACLs
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -217,7 +214,7 @@ async fn post_method(
 }
 
 /// "Unlike base JSON-RPC, the ID MUST NOT be null."
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn null_request_id_is_rejected() {
     let url = start_server().await;
     let (status, body) = post_raw(
@@ -237,7 +234,7 @@ async fn null_request_id_is_rejected() {
 /// `_meta` present but a REQUIRED key absent → -32602. `clientInfo` is not in
 /// this set: it is optional, and its absence is covered by
 /// `absent_client_info_is_not_an_incomplete_meta` below.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn incomplete_meta_branches_are_rejected() {
     let url = start_server().await;
     for (label, bad_meta) in [
@@ -271,7 +268,7 @@ async fn incomplete_meta_branches_are_rejected() {
 /// A `_meta` without `clientInfo` is complete, not incomplete. Servers are told
 /// not to key behavior on the value, so refusing the request would deny service
 /// to a client that is merely configured not to identify itself.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn absent_client_info_is_not_an_incomplete_meta() {
     let url = start_server().await;
     let (status, body) = post_method(
@@ -292,7 +289,7 @@ async fn absent_client_info_is_not_an_incomplete_meta() {
 
 /// Versioning §Backward Compatibility: errors to `initialize` SHOULD name
 /// the supported protocol versions — a legacy client's only diagnostic.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn initialize_error_names_supported_versions() {
     let url = start_server().await;
     let (status, body) = post_method(
@@ -316,7 +313,7 @@ async fn initialize_error_names_supported_versions() {
 }
 
 /// Unknown tool → -32602 on the real wire (not just the protocol-crate unit).
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn unknown_tool_is_invalid_params_on_the_wire() {
     let url = start_server().await;
     let (_, body) = post_method(
@@ -331,7 +328,7 @@ async fn unknown_tool_is_invalid_params_on_the_wire() {
 
 /// tools/list: deterministic order across calls, cursor pagination walk,
 /// invalid cursor → -32602, and the CacheableResult fields on the wire.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn tools_list_is_deterministic_paginated_and_cacheable() {
     let url = start_server().await;
 
@@ -400,7 +397,7 @@ async fn tools_list_is_deterministic_paginated_and_cacheable() {
 /// echo path (`JsonRpcError::new(Some(req.id.clone()), ...)`); this drives a
 /// genuinely successful `tools/list` and asserts the success-response id
 /// matches a distinctive, non-default request id on the real wire.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn success_response_echoes_the_request_id() {
     let url = start_server().await;
     let (status, body) = post_raw(
@@ -430,7 +427,7 @@ async fn success_response_echoes_the_request_id() {
 /// takes the same pre-dispatch HTTP 400 as the null-id envelope violation (see
 /// `null_request_id_is_rejected`), not the HTTP 200 used for a well-formed
 /// request that fails inside a handler.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn a_json_array_body_is_rejected_as_a_batch() {
     let url = start_server().await;
     let (status, body) = post_raw(
@@ -462,7 +459,7 @@ async fn a_json_array_body_is_rejected_as_a_batch() {
 /// "JSON-RPC messages MUST be UTF-8 encoded" (basic/transports). The server
 /// must reject a POST body containing invalid UTF-8 bytes with HTTP 400
 /// rather than attempting to parse it as JSON-RPC.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn non_utf8_post_body_is_rejected_with_400() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -517,7 +514,7 @@ async fn list_tools_on(client: &reqwest::Client, url: &str) -> serde_json::Value
 /// independent `reqwest::Client` instances (separate connection pools, so
 /// genuinely separate TCP connections, not just separate logical calls) must
 /// see the identical tool set from the same running server.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn tools_list_is_invariant_across_independent_connections() {
     let url = start_server().await;
 
@@ -539,7 +536,7 @@ async fn tools_list_is_invariant_across_independent_connections() {
 /// tool set. (This does not by itself prove per-connection invariance, since
 /// `reqwest::Client` pools rather than guarantees one fixed TCP connection —
 /// that half of the requirement is covered separately, above.)
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn tools_list_is_unchanged_by_an_intervening_unrelated_request() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -570,7 +567,7 @@ async fn tools_list_is_unchanged_by_an_intervening_unrelated_request() {
 }
 
 /// resources/read for a nonexistent URI → -32602 on the real wire (MUST).
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn nonexistent_resource_is_invalid_params_on_the_wire() {
     let url = start_server().await;
     let (_, body) = post_method(
@@ -585,7 +582,7 @@ async fn nonexistent_resource_is_invalid_params_on_the_wire() {
 
 /// "Binary data MUST be properly encoded" — a provider returning a non-base64
 /// blob is a server-side error, not a silent invalid payload.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn invalid_base64_blob_is_rejected() {
     let url = start_server().await;
     let (_, body) = post_method(
@@ -611,7 +608,7 @@ async fn invalid_base64_blob_is_rejected() {
 /// prompts/list carries title, icons, and _meta (Prompt extends
 /// BaseMetadata, Icons); prompts/get for an unknown prompt → -32602; a
 /// mismatched Mcp-Name on prompts/get → -32020 + 400.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompt_descriptors_and_error_codes() {
     let url = start_server().await;
 
@@ -662,7 +659,7 @@ async fn prompt_descriptors_and_error_codes() {
 /// auto-completed" get applied — the declared argument must reach the rendered
 /// message, and an omitted one must not leave the placeholder unresolved.
 /// Evidenced until now only by the FastMCP and Go interop probes.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn prompts_get_substitutes_the_supplied_argument() {
     let url = start_server().await;
 
@@ -714,7 +711,7 @@ async fn prompts_get_substitutes_the_supplied_argument() {
 
 /// An unconfigured server answers completion/complete with 404 + -32601
 /// ("Servers SHOULD return -32601 when completion is unsupported").
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn completion_unsupported_is_method_not_found() {
     let url = start_server().await; // no completion providers registered
     let (status, body) = post_method(
@@ -735,7 +732,7 @@ async fn completion_unsupported_is_method_not_found() {
 /// "Servers that emit log message notifications MUST declare the logging
 /// capability" — any tool may call notify_log, so the capability is
 /// advertised; request-stream delivery is gated per-request by logLevel.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn discover_declares_the_logging_capability() {
     let url = start_server().await;
     let (_, body) = post_method(

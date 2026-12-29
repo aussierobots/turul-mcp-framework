@@ -98,7 +98,9 @@ async fn post(url: String, accept: &str, tool: &str, arguments: Value) -> (u16, 
             "params": { "name": tool, "arguments": arguments, "_meta": {
                 "io.modelcontextprotocol/protocolVersion": "2026-07-28",
                 "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
-                "io.modelcontextprotocol/clientCapabilities": {},
+                "io.modelcontextprotocol/clientCapabilities": {
+                    "extensions": { "io.modelcontextprotocol/tasks": {} }
+                },
                 "progressToken": "p"
             } }
         }))
@@ -160,7 +162,52 @@ async fn a_refusal_carries_cors_headers_and_an_unknown_path_is_404() {
     server.shutdown().await;
 }
 
+/// Tasks workers run on the server's own scope, not in the request that made them.
+#[cfg(feature = "ext-tasks")]
+async fn a_task_runs_after_its_request_and_is_read_back() {
+    use turul_mcp_ext_tasks::{InMemoryTaskStore, TaskStore};
+    let store = std::sync::Arc::new(InMemoryTaskStore::new());
+    let (server, url) = server(
+        McpServer::builder()
+            .name("serve-tasks")
+            .version("0.5.0")
+            .with_ext_tasks(store.clone())
+            .ext_task_tool_required(Slow::default()),
+    )
+    .await;
+    let (status, body) = call(&url, "application/json", "slow", json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    let reply: Value = serde_json::from_str(&body).unwrap();
+    let id = reply["result"]["taskId"].as_str().expect(&body).to_owned();
+    assert_eq!(reply["result"]["status"], "working", "{body}");
+
+    let runtime = turul_rt::RuntimeHandle::current();
+    let done = async {
+        loop {
+            let task = store.get(&id, None).await.unwrap().expect("the task");
+            if task.status.is_terminal() {
+                break task;
+            }
+            runtime
+                .sleep_until(runtime.now() + Duration::from_millis(20))
+                .await;
+        }
+    };
+    let task = runtime
+        .timeout(Duration::from_secs(5), done)
+        .await
+        .expect("the worker finishes");
+    assert!(task.result.expect("a result").to_string().contains("done"));
+    server.shutdown().await;
+}
+
 mod on_tokio {
+    #[cfg(feature = "ext-tasks")]
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_task_runs_after_its_request_and_is_read_back() {
+        super::a_task_runs_after_its_request_and_is_read_back().await;
+    }
+
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
     async fn a_tool_answers_as_json_and_as_a_stream() {
         super::a_tool_answers_as_json_and_as_a_stream().await;
@@ -178,6 +225,12 @@ mod on_tokio {
 }
 
 mod on_native {
+    #[cfg(feature = "ext-tasks")]
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_task_runs_after_its_request_and_is_read_back() {
+        super::a_task_runs_after_its_request_and_is_read_back().await;
+    }
+
     #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
     async fn a_tool_answers_as_json_and_as_a_stream() {
         super::a_tool_answers_as_json_and_as_a_stream().await;

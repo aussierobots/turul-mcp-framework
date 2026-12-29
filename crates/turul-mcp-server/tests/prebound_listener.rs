@@ -1,6 +1,7 @@
 //! `McpServerBuilder::listener` serves on a socket the caller has
 //! already bound, so the port is never released between choosing it and the
-//! server accepting on it.
+//! server accepting on it. The 2026-07-28 build has `McpServer::serve` instead.
+#![cfg(feature = "protocol-2025-11-25")]
 
 #[tokio::test]
 async fn mcp_server_listener_serves_on_the_given_socket() {

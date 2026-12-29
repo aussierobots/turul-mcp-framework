@@ -137,6 +137,7 @@ pub struct McpServerBuilder {
     bind_address: SocketAddr,
     /// Caller-bound socket the server serves on instead of binding.
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<turul_http_mcp_server::PreboundListener>,
     #[cfg(feature = "http")]
     mcp_path: String,
@@ -339,6 +340,7 @@ impl McpServerBuilder {
             #[cfg(feature = "http")]
             bind_address: "127.0.0.1:8000".parse().unwrap(),
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             listener: None,
             #[cfg(feature = "http")]
             mcp_path: "/mcp".to_string(),
@@ -1758,6 +1760,7 @@ impl McpServerBuilder {
         self
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Serves on a socket the caller has already bound, instead of
     /// binding `bind_address`. Sets `bind_address` to its local address. To
     /// start on a free port, bind `127.0.0.1:0` and pass that listener here;
@@ -2319,6 +2322,7 @@ impl McpServerBuilder {
             #[cfg(feature = "http")]
             self.bind_address,
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             self.listener,
             #[cfg(feature = "http")]
             self.mcp_path,

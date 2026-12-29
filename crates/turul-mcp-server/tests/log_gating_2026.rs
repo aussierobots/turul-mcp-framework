@@ -39,19 +39,16 @@ impl ChattyTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("loggate-2026-test")
         .version("0.4.0")
         .tool(ChattyTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -132,7 +129,7 @@ async fn call_chatty(url: &str, log_level: Option<&str>) -> Vec<serde_json::Valu
     events
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn message_notifications_require_a_declared_log_level() {
     let url = start_server().await;
 
@@ -188,7 +185,7 @@ async fn message_notifications_require_a_declared_log_level() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn declared_level_is_the_severity_threshold() {
     let url = start_server().await;
 
@@ -205,7 +202,7 @@ async fn declared_level_is_the_severity_threshold() {
 /// Logging §logLevel: "If the io.modelcontextprotocol/logLevel value … is not
 /// a recognized log level, the server SHOULD reject that request with …
 /// -32602."
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn unrecognized_log_level_is_rejected_with_32602() {
     let url = start_server().await;
     let client = reqwest::Client::new();

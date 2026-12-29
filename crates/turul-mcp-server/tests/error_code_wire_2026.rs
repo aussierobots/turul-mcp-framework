@@ -61,20 +61,17 @@ impl McpMiddleware for DenySecretTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("error-code-wire-2026-test")
         .version("0.4.0")
         .tool(EchoTool::default())
         .middleware(Arc::new(DenySecretTool))
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -126,7 +123,7 @@ async fn post_method(
 /// two must still be distinguishable by `error.code`, and neither may be
 /// `-32002`, which 2026-07-28 forbids implementations of this version from
 /// emitting.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
 async fn permission_denial_and_missing_resource_are_distinguishable_and_neither_is_32002() {
     let url = start_server().await;
 
