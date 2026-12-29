@@ -1824,8 +1824,8 @@ impl StreamableHttpHandler {
             .register_listen_stream(&session_id, connection_id, tx, allowed_types)
             .await;
 
-        // The subscription id is the JSON-RPC id of the listen request.
-        let subscription_id = request.id.to_string();
+        // The subscription id is the JSON-RPC id of the listen request, a string or a number.
+        let subscription_id = serde_json::json!(request.id);
 
         // Acknowledgement — wire-complete JSON-RPC notification, first frame.
         let mut ack_params = std::collections::HashMap::new();
@@ -1901,10 +1901,7 @@ impl StreamableHttpHandler {
                         .entry("_meta")
                         .or_insert_with(|| serde_json::Value::Object(Default::default()));
                     if let Some(mobj) = meta.as_object_mut() {
-                        mobj.insert(
-                            META_KEY_SUBSCRIPTION_ID.to_string(),
-                            serde_json::Value::String(sub_id.clone()),
-                        );
+                        mobj.insert(META_KEY_SUBSCRIPTION_ID.to_string(), sub_id.clone());
                     }
                 }
             }

@@ -275,7 +275,7 @@ turul-mcp-server-state-storage = { version = "0.4.5", path = "crates/turul-mcp-s
 turul-http-mcp-server = { version = "0.4.19", path = "crates/turul-http-mcp-server" }
 turul-mcp-server = { version = "0.4.28", path = "crates/turul-mcp-server" }
 turul-mcp-derive = { version = "0.4.12", path = "crates/turul-mcp-derive" }
-turul-mcp-client = { version = "0.4.23", path = "crates/turul-mcp-client" }
+turul-mcp-client = { version = "0.4.24", path = "crates/turul-mcp-client" }
 turul-mcp-ext-apps = { version = "0.1.7", path = "crates/turul-mcp-ext-apps" }
 turul-mcp-ext-server-card = { version = "0.1.2", path = "crates/turul-mcp-ext-server-card" }
 turul-mcp-ext-skills = { version = "0.1.6", path = "crates/turul-mcp-ext-skills" }

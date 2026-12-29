@@ -153,6 +153,9 @@ impl ExtTasksRuntime {
     /// Creates the task durably, spawns the worker, and returns the
     /// `CreateTaskResult` for the originating `tools/call`.
     ///
+    /// Dropping the returned future, as a client that disconnects does, does not stop the
+    /// creation: a task that was written always gets its worker.
+    ///
     /// # Errors
     ///
     /// Returns `McpError::ToolExecutionError` when the task store rejects the create.
@@ -162,6 +165,18 @@ impl ExtTasksRuntime {
     /// Panics if the internal abort-handle mutex is poisoned.
     pub async fn create_and_spawn(
         self: &Arc<Self>,
+        tool: Arc<dyn McpTool>,
+        args: Value,
+        session: Option<SessionContext>,
+    ) -> McpResult<CreateTaskResult> {
+        let runtime = Arc::clone(self);
+        tokio::spawn(async move { runtime.create(tool, args, session).await })
+            .await
+            .map_err(|e| McpError::ToolExecutionError(format!("task creation: {e}")))?
+    }
+
+    async fn create(
+        self: Arc<Self>,
         tool: Arc<dyn McpTool>,
         args: Value,
         session: Option<SessionContext>,
@@ -196,15 +211,16 @@ impl ExtTasksRuntime {
             .await
             .map_err(|e| McpError::ToolExecutionError(format!("task store: {e}")))?;
 
-        let runtime = Arc::clone(self);
+        let runtime = Arc::clone(&self);
         let worker_task_id = task_id.clone();
+        // Held across the spawn, so that a worker which finishes at once removes its handle
+        // after it was inserted.
+        let mut aborts = self.aborts.lock().expect("aborts lock");
         let handle = tokio::spawn(async move {
             runtime.worker(worker_task_id, tool, args, session).await;
         });
-        self.aborts
-            .lock()
-            .expect("aborts lock")
-            .insert(task_id, handle.abort_handle());
+        aborts.insert(task_id, handle.abort_handle());
+        drop(aborts);
 
         Ok(CreateTaskResult::new(Task {
             status: TaskStatus::Working,
