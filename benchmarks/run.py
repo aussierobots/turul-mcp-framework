@@ -166,10 +166,11 @@ def load(bins, operation, rate, warm, seconds):
         row = finish(main, rate, seconds, operation)
         probed = finish(side, PROBE_RATE, seconds, "probe")
         used, elapsed = cpu_us(pid) - before, time.monotonic() - began
-        checked(url, operation)
-    # oha counts any 200 as a success, so a reply of another length is caught here.
-    if abs(row["size"] - length) > 1:
-        sys.exit(f"{operation}: {row['size']} bytes a reply, not {length}")
+        last = checked(url, operation)
+    # oha counts any 200 as a success, so a reply of another length is caught here. The ids of
+    # stream events gain digits as the server runs, so the length may grow from the first to the last.
+    if not length - 1 <= row["size"] <= last + 1:
+        sys.exit(f"{operation}: {row['size']} bytes a reply, not {length} to {last}")
     row |= {"cpu_us_per_op": used / (row["count"] + probed["count"]), "server_cpus_used": used / elapsed / 1e6,
             "probe_p50_us": probed["p50_us"], "probe_p99_us": probed["p99_us"]}
     for what, got, wanted in [(operation, row, rate), ("probe", probed, PROBE_RATE)]:
