@@ -22,6 +22,17 @@ because their pins move.
   without waiting for the rest of the body. This affects both spec versions.
   A custom route receives its body as a stream and must set its own limit.
 
+### Fixed
+
+- **`resources/read` no longer keeps an entry for every request** (2026-07-28).
+  The built-in rate limiter filed each request under its session id. A 2026-07-28
+  request has an id of its own, so memory grew by about 200 bytes per read and
+  the limit never applied.
+- **The built-in rate limiter is compiled on 2025-11-25 only**:
+  `RateLimitConfig`, `SecurityMiddleware::{with_rate_limiting,
+  without_rate_limiting, cleanup}`. Removing public items is breaking; it ships
+  as a patch. To limit requests on 2026-07-28, use middleware keyed by the caller.
+
 ## [0.4.42] - 2026-12-29
 
 `turul-mcp-oauth` 0.4.9 → 0.4.10, `turul-mcp-client` 0.4.22 → 0.4.23,

@@ -190,10 +190,10 @@ pub use roots::McpRoot;
 /// Sampling configuration for LLM inference parameters
 #[cfg(feature = "protocol-2025-11-25")]
 pub use sampling::McpSampling;
+#[cfg(feature = "protocol-2025-11-25")]
+pub use security::RateLimitConfig;
 /// Security middleware and access control components
-pub use security::{
-    AccessLevel, InputValidator, RateLimitConfig, ResourceAccessControl, SecurityMiddleware,
-};
+pub use security::{AccessLevel, InputValidator, ResourceAccessControl, SecurityMiddleware};
 /// Handler for the 2026-07-28 `server/discover` method
 #[cfg(feature = "protocol-2026-07-28")]
 pub use server::DiscoverHandler;
