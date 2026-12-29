@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - Unreleased
+
+### Breaking
+
+- **The 2026-07-28 build has no built-in rate limiter.** `RateLimitConfig` and
+  `SecurityMiddleware::{with_rate_limiting, without_rate_limiting, cleanup}` are
+  compiled on 2025-11-25 only.
+
+  What this means for a deployment: nothing is limited less than before. The
+  limiter counted per session, every 2026-07-28 request has a session id of its
+  own, so it never refused a request there. The server limits no request rate.
+  Limit it in middleware keyed by the authenticated caller, or in front of the
+  server (gateway, load balancer, WAF).
+
+### Fixed
+
+- **`resources/read` no longer keeps an entry for every request** (2026-07-28).
+  The rate limiter filed each request under its session id, so memory grew by
+  about 200 bytes per read, without authentication being needed.
+
 ## [0.4.43] - 2026-12-29
 
 `turul-http-mcp-server` 0.4.18 → 0.4.19. `turul-mcp-oauth` 0.4.10 → 0.4.11,
@@ -37,17 +57,6 @@ because their pins move and for the fixes below. `turul-mcp-client` 0.4.23 → 0
   could exhaust its memory. An oversized request is still answered with 413, now
   without waiting for the rest of the body. This affects both spec versions.
   A custom route receives its body as a stream and must set its own limit.
-
-### Fixed
-
-- **`resources/read` no longer keeps an entry for every request** (2026-07-28).
-  The built-in rate limiter filed each request under its session id. A 2026-07-28
-  request has an id of its own, so memory grew by about 200 bytes per read and
-  the limit never applied.
-- **The built-in rate limiter is compiled on 2025-11-25 only**:
-  `RateLimitConfig`, `SecurityMiddleware::{with_rate_limiting,
-  without_rate_limiting, cleanup}`. Removing public items is breaking; it ships
-  as a patch. To limit requests on 2026-07-28, use middleware keyed by the caller.
 
 ## [0.4.42] - 2026-12-29
 
