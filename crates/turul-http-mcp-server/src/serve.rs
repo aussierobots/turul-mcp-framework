@@ -36,6 +36,7 @@ impl McpHandler {
 
     /// Returns the registry of open streams, for the framework's own tests.
     #[doc(hidden)]
+    #[doc(hidden)]
     pub fn stream_manager(&self) -> Arc<crate::StreamManager> {
         self.0.streamable.stream_manager()
     }

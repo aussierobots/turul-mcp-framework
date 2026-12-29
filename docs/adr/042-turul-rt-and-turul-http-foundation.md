@@ -403,3 +403,8 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   removed. Streams are read as they are asked for, so dropping one closes its
   reply, and a reply is read to its end after its response so that the connection
   is used again.
+- **2026-12-29**: Public API as built. The HTTP server crate's internals are
+  `#[doc(hidden)]` modules rather than one entry point, since the Lambda crate
+  builds on them as they are. `start_cleanup_task`, which Lambda calls, and
+  `McpSession::event_sender` are hidden too. `scripts/check-public-api-types.py`
+  holds required test 13.

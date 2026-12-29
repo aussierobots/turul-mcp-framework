@@ -194,6 +194,7 @@ PUBLISHED_DOC_CRATES="-p turul-http-mcp-server@0.4 -p turul-mcp-aws-lambda@0.4 -
 gate_docs() {
   echo "=== rustdoc (deny warnings) ==="
   if RUSTDOCFLAGS="-D warnings" cargo doc --no-deps; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
+  run "no public item names a tokio, hyper or reqwest type" ./scripts/check-public-api-types.py
   # The derive doctests gated to the opt-in lane are `rust,ignore` under the
   # default build, so the run above never type-checks them.
   # Every public item of every published default-lane crate is documented.

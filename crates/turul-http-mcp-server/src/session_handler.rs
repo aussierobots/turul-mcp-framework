@@ -135,7 +135,7 @@ fn parse_mcp_accept_header(accept_header: &str) -> (AcceptMode, bool) {
     (mode, should_use_sse)
 }
 
-/// Helper function to convert Full<Bytes> to UnsyncBoxBody<Bytes, hyper::Error>
+/// Helper function to convert `Full<Bytes>` to `UnsyncBoxBody<Bytes, hyper::Error>`
 fn convert_to_unified_body(full_body: Full<Bytes>) -> UnifiedMcpBody {
     full_body.map_err(|never| match never {}).boxed_unsync()
 }
@@ -794,7 +794,8 @@ impl SessionMcpHandler {
                             Ok(jsonrpc_response_with_session(
                                 turul_rpc::JsonRpcResponse::Success(response),
                                 response_session_id,
-                            )?
+                            )
+                            .map_err(crate::HttpMcpError::Http)?
                             .map(convert_to_unified_body))
                         }
                     }
@@ -806,7 +807,8 @@ impl SessionMcpHandler {
                     Ok(jsonrpc_response_with_session(
                         turul_rpc::JsonRpcResponse::Success(response),
                         response_session_id,
-                    )?
+                    )
+                    .map_err(crate::HttpMcpError::Http)?
                     .map(convert_to_unified_body))
                 }
             }
@@ -822,7 +824,9 @@ impl SessionMcpHandler {
             }
             JsonRpcMessageResult::NoResponse => {
                 // Notifications don't return responses (204 No Content)
-                Ok(jsonrpc_notification_response()?.map(convert_to_unified_body))
+                Ok(jsonrpc_notification_response()
+                    .map_err(crate::HttpMcpError::Http)?
+                    .map(convert_to_unified_body))
             }
         }
     }

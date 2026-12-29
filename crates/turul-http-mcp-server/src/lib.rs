@@ -40,10 +40,13 @@
 //! - [Examples](https://github.com/aussierobots/turul-mcp-framework/tree/main/examples)
 
 pub mod cors;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod handler;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod json_rpc_responses;
 #[cfg(feature = "protocol-2026-07-28")]
 mod lifecycle;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod mcp_session;
 pub mod middleware;
 pub mod notification_bridge;
@@ -55,10 +58,15 @@ pub mod routes;
 mod rt;
 #[cfg(feature = "protocol-2026-07-28")]
 mod serve;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod server;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod session_handler;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod sse;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod stream_manager;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub mod streamable_http;
 
 #[cfg(test)]
@@ -74,20 +82,26 @@ pub use notification_bridge::{
     StreamManagerNotificationBroadcaster,
 };
 pub use origin::OriginPolicy;
-pub use protocol::{
-    McpProtocolVersion, extract_last_event_id, extract_protocol_version, extract_session_id,
-};
+pub use protocol::McpProtocolVersion;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
+pub use protocol::{extract_last_event_id, extract_protocol_version, extract_session_id};
 pub use routes::{RouteBody, RouteHandler, RouteRegistry, RouteValidationError, route_body};
 #[cfg(feature = "protocol-2026-07-28")]
 pub use serve::McpHandler;
 #[cfg(feature = "protocol-2025-11-25")]
 pub use server::PreboundListener;
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
+pub use server::{HttpMcpServer, HttpMcpServerBuilder};
 /// HTTP MCP server implementation with builder pattern and configuration
-pub use server::{HttpMcpServer, HttpMcpServerBuilder, ServerConfig, ServerStats};
+pub use server::{ServerConfig, ServerStats};
 /// Session-aware request handler with SSE streaming capabilities
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub use session_handler::{SessionMcpHandler, SessionSseStream};
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
+pub use stream_manager::StreamManager;
 /// SSE stream management with connection tracking and event delivery
-pub use stream_manager::{StreamConfig, StreamError, StreamManager, StreamStats};
+pub use stream_manager::{StreamConfig, StreamError, StreamStats};
+#[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
 pub use streamable_http::{StreamableHttpContext, StreamableHttpHandler};
 
 /// Awaitable notifier for tool change events (restart/redeploy fingerprint mismatch).
@@ -112,9 +126,10 @@ pub type Result<T> = std::result::Result<T, HttpMcpError>;
 /// HTTP MCP specific errors
 #[derive(Debug, thiserror::Error)]
 pub enum HttpMcpError {
+    #[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
     #[error("HTTP error: {0}")]
     /// The underlying HTTP transport failed.
-    Http(#[from] hyper::Error),
+    Http(#[cfg_attr(feature = "protocol-2025-11-25", from)] hyper::Error),
 
     #[error("JSON-RPC error: {0}")]
     /// A JSON-RPC protocol error occurred.

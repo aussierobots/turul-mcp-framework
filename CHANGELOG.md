@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StreamExt::next`. `McpClient::stream_handler` returns a guard that derefs to
   `StreamHandler`, whose `set_receiver`, `set_response_sender` and `start` are
   private. `McpClientError::Connection` is removed; the client never produced it.
+- **No public item of the 2026-07-28 build names a tokio, hyper or reqwest type**,
+  outside the Lambda crate and the client's `reqwest` feature.
+  `SessionContext::should_log_sync` and `McpSession::subscribe_events`,
+  `SessionManager::{get_session_event_receiver, subscribe_all_session_events}`
+  are compiled on 2025-11-25 only, and so is `From<hyper::Error>` for
+  `HttpMcpError`. The HTTP server crate's internals (`StreamManager`,
+  `StreamableHttpHandler`, `HttpMcpServer`, the response helpers) are hidden and not
+  public API.
 - **reqwest is the client feature `reqwest`**, on by default. A build with
   `default-features = false` adds `"reqwest"`, on wasm32 too, or passes its own
   client to `McpClientBuilder::http_client`. `HttpTransport::{new, with_config,

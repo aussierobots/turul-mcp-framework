@@ -27,10 +27,10 @@ mod logging_target_tests {
         context.set_logging_level(LoggingLevel::Warning).await;
 
         // Test should_log method
-        assert!(context.should_log_sync(LoggingLevel::Warning));
-        assert!(context.should_log_sync(LoggingLevel::Error));
-        assert!(!context.should_log_sync(LoggingLevel::Info));
-        assert!(!context.should_log_sync(LoggingLevel::Debug));
+        assert!(context.should_log(LoggingLevel::Warning).await);
+        assert!(context.should_log(LoggingLevel::Error).await);
+        assert!(!context.should_log(LoggingLevel::Info).await);
+        assert!(!context.should_log(LoggingLevel::Debug).await);
 
         // Test notify_log method (should not panic)
         context

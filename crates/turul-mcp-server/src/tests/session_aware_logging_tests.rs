@@ -204,9 +204,9 @@ mod session_isolation_tests {
 
         // Verify filtering behavior is independent
         let test_level = LoggingLevel::Info;
-        assert!(context1.should_log_sync(test_level)); // Debug allows Info
-        assert!(!context2.should_log_sync(test_level)); // Warning blocks Info
-        assert!(!context3.should_log_sync(test_level)); // Error blocks Info
+        assert!(context1.should_log(test_level).await); // Debug allows Info
+        assert!(!context2.should_log(test_level).await); // Warning blocks Info
+        assert!(!context3.should_log(test_level).await); // Error blocks Info
     }
 
     #[tokio::test]

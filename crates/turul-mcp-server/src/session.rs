@@ -763,6 +763,7 @@ impl SessionContext {
     }
 
     /// Synchronous version of should_log for trait compatibility.
+    #[cfg(feature = "protocol-2025-11-25")]
     #[allow(deprecated)] // SEP-2577 migration window
     pub fn should_log_sync(
         &self,
@@ -1106,6 +1107,7 @@ pub struct McpSession {
     /// Per-session state storage for tools/handlers.
     pub state: HashMap<String, Value>,
     /// Broadcast sender for SSE notifications.
+    #[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
     pub event_sender: broadcast::Sender<SessionEvent>,
     /// Session initialization status.
     pub initialized: bool,
@@ -1196,6 +1198,7 @@ impl McpSession {
     }
 
     /// Subscribes to session events (for SSE).
+    #[cfg(feature = "protocol-2025-11-25")]
     pub fn subscribe_events(&self) -> broadcast::Receiver<SessionEvent> {
         self.event_sender.subscribe()
     }
@@ -1998,6 +2001,7 @@ impl SessionManager {
     }
 
     /// Starts automatic cleanup task.
+    #[cfg_attr(feature = "protocol-2026-07-28", doc(hidden))]
     pub fn start_cleanup_task(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
         let manager = Arc::clone(&self);
         tokio::spawn(async move {
@@ -2013,6 +2017,7 @@ impl SessionManager {
     }
 
     /// Gets a session's event receiver for SSE streaming.
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn get_session_event_receiver(
         &self,
         session_id: &str,
@@ -2023,6 +2028,7 @@ impl SessionManager {
 
     /// Subscribes to events from all sessions.
     /// Returns a receiver that gets (session_id, event) tuples for all session events.
+    #[cfg(any(test, feature = "protocol-2025-11-25"))]
     pub fn subscribe_all_session_events(&self) -> broadcast::Receiver<(String, SessionEvent)> {
         self.global_event_sender.subscribe()
     }

@@ -4,8 +4,6 @@
 //! workers are called `turul-rt-native-compute-N`.
 #![cfg(all(feature = "protocol-2026-07-28", feature = "ext-tasks"))]
 
-mod support;
-
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};

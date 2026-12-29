@@ -369,3 +369,7 @@ jobs:
           -p turul-mcp-ext-skills@0.1 -p turul-mcp-ext-tasks@0.1 -p turul-mcp-oauth@0.4 -p turul-mcp-protocol@0.4
           -p turul-mcp-protocol-2026-07-28@0.4 -p turul-mcp-schema-validation@0.4 -p turul-mcp-server@0.4
           -p turul-mcp-server-state-storage@0.4 -p turul-mcp-session-storage@0.4
+      # rustdoc's JSON output needs nightly.
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: No public item names a tokio, hyper or reqwest type
+        run: ./scripts/check-public-api-types.py
