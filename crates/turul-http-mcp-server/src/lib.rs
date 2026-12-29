@@ -42,6 +42,8 @@
 pub mod cors;
 pub mod handler;
 pub mod json_rpc_responses;
+#[cfg(feature = "protocol-2026-07-28")]
+mod lifecycle;
 pub mod mcp_session;
 pub mod middleware;
 pub mod notification_bridge;
@@ -64,6 +66,9 @@ mod tests;
 
 // Re-export main types
 pub use cors::CorsLayer;
+#[cfg(feature = "protocol-2026-07-28")]
+#[doc(hidden)]
+pub use lifecycle::{Lifecycle, SHUTTING_DOWN};
 pub use notification_bridge::{
     BroadcastError, NotificationBroadcaster, SharedNotificationBroadcaster,
     StreamManagerNotificationBroadcaster,

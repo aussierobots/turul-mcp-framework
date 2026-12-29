@@ -54,7 +54,9 @@ impl Handler for McpHandler {
 
 impl Parts {
     async fn answer(&self, request: Request<Body>) -> Response<Body> {
-        let mut response = if request.uri().path() == self.config.mcp_path {
+        let mut response = if self.streamable.stream_manager().lifecycle().is_stopped() {
+            crate::lifecycle::refusal().map(Body::full)
+        } else if request.uri().path() == self.config.mcp_path {
             self.streamable
                 .handle_request(request)
                 .await

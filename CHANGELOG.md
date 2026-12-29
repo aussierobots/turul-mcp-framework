@@ -34,12 +34,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Graceful shutdown** (2026-07-28). `RunningMcpServer::shutdown` ends every
-  `subscriptions/listen` stream with its result, refuses new tasks with -32603,
-  gives requests and tasks the grace set with `McpServerBuilder::shutdown_grace`
-  (30 s by default), and marks a task that waits for input or outlasts the grace
-  `failed`. A request still running when the grace ends is answered -32603, with
-  HTTP 503 where its head was not yet sent.
+- **Graceful shutdown** (2026-07-28). `RunningMcpServer::shutdown`:
+  - ends every `subscriptions/listen` stream with its result;
+  - refuses a new task, and a request still being received, with -32603 "server
+    shutting down" (HTTP 503 where no response head was sent);
+  - gives requests, notification handlers and tasks the grace set with
+    `McpServerBuilder::shutdown_grace` (30 s by default), then cancels what is left:
+    a request is answered -32603, and a task, like one waiting for input, becomes
+    `failed`;
+  - returns within the grace plus 10 s, the time connections have to take the last
+    answers;
+  - writes a task's failure again while the task store does not take it, for up to
+    5 s, and logs what it could not settle.
+
+  The handler of a server that was shut down or dropped answers 503.
 
 ### Fixed
 

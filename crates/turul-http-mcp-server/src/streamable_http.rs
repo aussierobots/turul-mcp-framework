@@ -896,7 +896,24 @@ impl StreamableHttpHandler {
 
         // Parse request body (still need to collect for JSON-RPC parsing)
         let limit = self.config.max_body_size;
-        let body_bytes = match read_body(req.into_body(), limit).await {
+        #[cfg(feature = "protocol-2025-11-25")]
+        let read = read_body(req.into_body(), limit).await;
+        // A request still arriving when the server begins to shut down is not waited for.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let read = tokio::select! {
+            biased;
+            read = read_body(req.into_body(), limit) => read,
+            () = self.stream_manager.lifecycle().shutting_down() => {
+                return crate::lifecycle::refusal().map(|body| {
+                    Full::new(body)
+                        .map_err(|never| match never {})
+                        .boxed_unsync()
+                });
+            }
+        };
+        #[cfg(feature = "protocol-2026-07-28")]
+        let _answering = self.stream_manager.lifecycle().enter();
+        let body_bytes = match read {
             Ok(bytes) => bytes,
             Err(ReadBodyError::TooLarge) => {
                 warn!("Streaming POST request body exceeds {limit} bytes");
@@ -1097,14 +1114,17 @@ impl StreamableHttpHandler {
                 JsonRpcMessage::Notification(notification) => {
                     // Sessionless ping notification: dispatch and return 202 Accepted
                     let dispatcher = Arc::clone(&self.dispatcher);
-                    crate::rt::spawn(async move {
+                    let work = async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(notification, None)
                             .await
                         {
                             error!("Failed to process sessionless ping notification: {}", e);
                         }
-                    });
+                    };
+                    #[cfg(feature = "protocol-2026-07-28")]
+                    let work = self.stream_manager.lifecycle().run(work);
+                    crate::rt::spawn(work);
 
                     Response::builder()
                         .status(StatusCode::ACCEPTED)
@@ -1630,7 +1650,7 @@ impl StreamableHttpHandler {
                         );
                     }
                 } else {
-                    crate::rt::spawn(async move {
+                    let work = async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(
                                 notification_clone,
@@ -1640,7 +1660,10 @@ impl StreamableHttpHandler {
                         {
                             error!("Failed to process notification: {}", e);
                         }
-                    });
+                    };
+                    #[cfg(feature = "protocol-2026-07-28")]
+                    let work = self.stream_manager.lifecycle().run(work);
+                    crate::rt::spawn(work);
                 }
 
                 // Return 202 Accepted with MCP headers. The stateless 2026 core
@@ -1844,7 +1867,7 @@ impl StreamableHttpHandler {
             "event: message\ndata: {}\n\n",
             serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string())
         );
-        let closing = self.stream_manager.listen_streams_closing();
+        let closing = self.stream_manager.lifecycle().shutting_down();
 
         // Acknowledgement — wire-complete JSON-RPC notification, first frame.
         let mut ack_params = std::collections::HashMap::new();
@@ -2033,8 +2056,11 @@ impl StreamableHttpHandler {
                 {
                     StatusCode::BAD_REQUEST
                 }
+                // Refused, or cut off, by a shutdown.
                 turul_rpc::JsonRpcResponse::Error(err)
-                    if err.error.code == -32603 && self.stream_manager.are_requests_cut() =>
+                    if err.error.code == -32603
+                        && err.error.message == crate::lifecycle::SHUTTING_DOWN
+                        && self.stream_manager.lifecycle().is_shutting_down() =>
                 {
                     StatusCode::SERVICE_UNAVAILABLE
                 }
@@ -2194,7 +2220,11 @@ impl StreamableHttpHandler {
         let headers = context.headers.clone();
         let self_clone = self.clone();
 
+        #[cfg(feature = "protocol-2026-07-28")]
+        let answering = self.stream_manager.lifecycle().enter();
         crate::rt::spawn(async move {
+            #[cfg(feature = "protocol-2026-07-28")]
+            let _answering = answering;
             debug!(
                 "Spawning streaming task for request ID: {:?}, wants_sse: {}",
                 request_id, wants_sse
@@ -2460,19 +2490,20 @@ impl StreamableHttpHandler {
         );
         #[cfg(feature = "protocol-2025-11-25")]
         let (response, injection) = dispatch.await;
-        // A request the server's shutdown overtakes is dropped, and says so.
+        // A request still running when the server stops is dropped, and says so.
         #[cfg(feature = "protocol-2026-07-28")]
         let (response, injection) = tokio::select! {
-            answered = dispatch => answered,
-            _ = self.stream_manager.requests_cut() => (
+            biased;
+            () = self.stream_manager.lifecycle().stopped() => (
                 turul_rpc::JsonRpcResponse::Error(turul_rpc::JsonRpcError::new(
                     Some(id),
                     turul_rpc::error::JsonRpcErrorObject::internal_error(Some(
-                        "server shutting down".to_string(),
+                        crate::lifecycle::SHUTTING_DOWN.to_string(),
                     )),
                 )),
                 None,
             ),
+            answered = dispatch => answered,
         };
         #[cfg(feature = "protocol-2026-07-28")]
         let response = self.stamp_server_info(response);

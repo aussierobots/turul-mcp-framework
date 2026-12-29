@@ -94,33 +94,56 @@ runs, never one that is `working` with nobody working on it.
 30 s). The application decides when to call it; the framework installs no signal
 handler.
 
+**What the protocol requires.** MCP 2026-07-28 has no rule about stopping a server.
+These bear on it:
+
+- A server that ends a `subscriptions/listen` stream on its own answers the request
+  with `SubscriptionsListenResult`, whose `_meta` names the subscription (the schema
+  type; the subscriptions page says SHOULD).
+- A client that closes a response stream has cancelled that request (Streamable HTTP,
+  Cancellation: MUST). That holds during a shutdown too.
+- The `notifications/cancelled` a server sends to end a listen stream is a stdio
+  message (schema `CancelledNotification`), so this HTTP server sends none. The
+  Cancellation page's introduction states its MUST without naming a transport; the
+  schema is followed.
+- Tasks extension: `completed`, `failed` and `cancelled` are terminal, and a failed
+  task carries a JSON-RPC error.
+- JSON-RPC 2.0: -32603 is an internal error, and the id is null where the request's
+  id was not read.
+
+**What the framework chooses.** Everything else below: the grace and the 10 s after
+it, the messages, HTTP 503 (RFC 9110), failing unfinished tasks, not waiting for
+input, and the 5 s for settling.
+
 1. Admission closes: no task is created from here on. A call that needs one writes
-   nothing to the store and gets JSON-RPC error -32603, "server shutting down", with
-   HTTP 503 for a JSON reply and as the last message of a stream already open. At
-   the same moment turul-http's `Server::shutdown` starts and runs beside the steps
-   below, with the grace plus 10 s, so that the last answers are written. It stops
-   accepting, closes idle connections and lets requests in flight finish. A request
-   still being read gets 503.
+   nothing to the store and gets -32603, "server shutting down", with HTTP 503 for a
+   JSON reply and as the last message of a stream already open. A request whose body
+   is still arriving gets 503 at once. At the same moment turul-http's
+   `Server::shutdown` starts and runs beside the steps below, with the grace plus
+   10 s, so that the last answers are written. It stops accepting, closes idle
+   connections and lets requests in flight finish.
 2. Every `subscriptions/listen` stream gets its `SubscriptionsListenResult` and
    ends.
 3. Requests, notification handlers and Tasks workers have until the grace ends.
    A worker that waits for client input is cancelled whenever, in that time, the
    store says `input_required`; one whose answer has arrived runs on. Waiting for a
    person would only use up the grace.
-4. What is left is cancelled. A request watches the server's scope as well as its own,
-   and ends with the error of step 1: 503 if its head was not sent, otherwise the last
-   message of its stream. The handles of workers, notification handlers and moved
-   requests are awaited together, for 1 s in all, because cancelling takes effect only
-   when the work next yields. A worker that is writing its outcome is not cancelled. One
-   recorded after the grace, by a creation that was still running, is cancelled at once.
-5. Each task whose worker was cancelled and is not terminal becomes `failed`, with
-   JSON-RPC error -32603 and the message "server shut down". The store refuses a
-   change to a terminal task, so a result or a `tasks/cancel` that came first stays.
-   Waiting for admission guards, for outcomes being written and for these writes has
-   5 s together. Every task of this server that is not known to be terminal by then
-   is logged by id.
+4. The handler counts the requests and notification handlers it is running. When
+   none is left, or the grace ends, it stops: a request still running is dropped and
+   answered with the error of step 1, and every later request gets 503. The handles
+   of workers still running are cancelled and awaited for 1 s, because cancelling
+   takes effect only when the work next yields. A worker that is writing its outcome
+   is not cancelled. One recorded after the grace, by a creation that was still
+   running, is cancelled at once.
+5. Each task whose worker was cancelled, or ended without its outcome being stored,
+   becomes `failed`, with -32603 and the message "server shut down". The store
+   refuses a change to a terminal task, so a result or a `tasks/cancel` that came
+   first stays; a task that is terminal or gone needs nothing. Any other store error
+   means the write was not taken, and it is made again every 500 ms. Waiting for
+   creations, for outcomes being written and for these writes has 5 s together.
+   Every task of this server that is not settled by then is logged by id.
 6. `Server::shutdown` is awaited, the background loops stop, the scope is cancelled,
-   and `shutdown` returns.
+   and `shutdown` returns, within the grace plus 10 s.
 
 A task that waits for input is failed, not left waiting, because only the worker
 that asked can use the answer: another instance would accept `tasks/update` and
@@ -128,6 +151,9 @@ nothing would happen. turul-a2a leaves such a task alone, because there a new
 message starts a new execution.
 
 An application that hosts the handler stops its own HTTP server beside this call.
+`shutdown` waits for the requests that server passed to the handler, and a handler
+that outlives its `RunningMcpServer` answers 503. A custom route is the
+application's: the HTTP server drains its requests, and they are not counted.
 
 **The subscription id** keeps the JSON type of the request's id in the
 acknowledgement, in every notification and in the result, as the schema's
@@ -351,3 +377,7 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   bounds for every wait in shutdown, Lambda's start, and the client's timers.
 - **2026-12-29**: Lambda as built: the handler starts the background work itself, and
   the streamed body's error type changes.
+- **2026-12-29**: Shutdown as built. What the protocol requires is separated from what
+  the framework chooses. A request still arriving is refused at once; the handler
+  counts what it is running, which `shutdown` waits on for both ways of hosting; a
+  task write the store does not take is made again within the 5 s.

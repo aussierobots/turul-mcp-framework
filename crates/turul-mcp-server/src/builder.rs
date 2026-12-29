@@ -600,8 +600,11 @@ impl McpServerBuilder {
             .handler(DirectoryReadHandler(runtime))
     }
 
-    /// How long [`shutdown`](crate::RunningMcpServer::shutdown) lets requests and tasks finish
-    /// before it cancels them. 30 s unless set.
+    /// How long [`shutdown`](crate::RunningMcpServer::shutdown) lets requests, notification
+    /// handlers and tasks finish before it cancels them. 30 s unless set.
+    ///
+    /// `shutdown` may take up to 10 s longer than this, which connections have to take the
+    /// answers to what was cancelled.
     #[cfg(feature = "protocol-2026-07-28")]
     pub fn shutdown_grace(mut self, grace: std::time::Duration) -> Self {
         self.shutdown_grace = grace;

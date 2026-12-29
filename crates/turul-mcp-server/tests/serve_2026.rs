@@ -200,21 +200,18 @@ async fn a_task_runs_after_its_request_and_is_read_back() {
     assert!(task.result.expect("a result").to_string().contains("done"));
     server.shutdown().await;
 }
-async fn shutdown_ends_a_listen_stream_with_its_result() {
-    let (server, url) = serve().await;
+/// Opens a listen stream with request id 7 and returns, once it is acknowledged, what it
+/// sends from then until it ends.
+async fn listen(url: String) -> impl Future<Output = String> {
     let mut listening = client(async move {
         reqwest::Client::new()
             .post(url)
-            .header("Accept", "application/json, text/event-stream")
+            .header("Accept", STREAM)
             .header("MCP-Protocol-Version", "2026-07-28")
             .header("Mcp-Method", "subscriptions/listen")
             .json(&json!({
                 "jsonrpc": "2.0", "id": 7, "method": "subscriptions/listen",
-                "params": { "notifications": {}, "_meta": {
-                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                    "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
-                    "io.modelcontextprotocol/clientCapabilities": {}
-                } }
+                "params": { "notifications": {}, "_meta": meta() }
             }))
             .send()
             .await
@@ -229,34 +226,231 @@ async fn shutdown_ends_a_listen_stream_with_its_result() {
     .await;
     assert!(String::from_utf8_lossy(&ack).contains("subscriptions/acknowledged"));
 
-    let rest = client(async move {
+    client(async move {
         let mut text = String::new();
         while let Some(chunk) = listening.chunk().await.unwrap() {
             text.push_str(&String::from_utf8_lossy(&chunk));
         }
         text
-    });
-    let started = std::time::Instant::now();
-    server.shutdown().await;
-    assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "an open listen stream held shutdown for {:?}",
-        started.elapsed()
-    );
+    })
+}
 
-    let rest = rest.await;
-    let last = rest
+fn meta() -> Value {
+    json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    })
+}
+
+/// The last message of an event stream.
+fn last_message(stream: &str) -> Value {
+    let last = stream
         .lines()
         .rev()
         .find_map(|l| l.strip_prefix("data: "))
-        .expect("a message after the acknowledgement");
-    let last: Value = serde_json::from_str(last).unwrap();
-    assert_eq!(last["id"], json!(7), "{rest}");
-    assert_eq!(last["result"]["resultType"], "complete", "{rest}");
+        .unwrap_or_else(|| panic!("no message: {stream}"));
+    serde_json::from_str(last).unwrap()
+}
+
+fn assert_listen_result(stream: &str) {
+    let last = last_message(stream);
+    assert_eq!(last["id"], json!(7), "{stream}");
+    assert_eq!(last["result"]["resultType"], "complete", "{stream}");
     assert_eq!(
         last["result"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
         json!(7),
-        "{rest}"
+        "{stream}"
+    );
+}
+
+/// The JSON-RPC error a server that is shutting down answers with.
+fn assert_shutting_down(body: &str, id: Value) {
+    let message: Value = serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"));
+    assert_eq!(message["error"]["code"], -32603, "{body}");
+    assert_eq!(
+        message["error"]["message"], "server shutting down",
+        "{body}"
+    );
+    assert_eq!(message.get("id"), Some(&id), "{body}");
+}
+
+async fn pause(millis: u64) {
+    let runtime = turul_rt::RuntimeHandle::current();
+    runtime
+        .sleep_until(runtime.now() + Duration::from_millis(millis))
+        .await;
+}
+
+fn assert_quick(started: std::time::Instant) {
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "shutdown took {:?}",
+        started.elapsed()
+    );
+}
+
+async fn shutdown_ends_a_listen_stream_with_its_result() {
+    let (server, url) = serve().await;
+    let rest = listen(url).await;
+    let started = std::time::Instant::now();
+    server.shutdown().await;
+    assert_quick(started);
+    assert_listen_result(&rest.await);
+}
+
+/// An application's own HTTP server over the handler of a started MCP server.
+async fn hosted(
+    builder: McpServerBuilder,
+) -> (RunningMcpServer, turul_http::hyper::Server, String) {
+    let listener = TcpListener::bind(([127, 0, 0, 1], 0).into()).await.unwrap();
+    let running = builder.build().unwrap().start().await.unwrap();
+    let http = turul_http::hyper::Server::builder()
+        .listener(listener)
+        .handler(running.handler())
+        .config(turul_http::hyper::Config::default())
+        .build()
+        .unwrap();
+    let url = format!("http://{}/mcp", http.local_addr());
+    (running, http, url)
+}
+
+fn tools(grace: Duration) -> McpServerBuilder {
+    McpServer::builder()
+        .name("serve-hosted")
+        .version("0.5.0")
+        .tool(Echo::default())
+        .tool(Slow::default())
+        .tool(Stuck::default())
+        .shutdown_grace(grace)
+}
+
+async fn a_hosted_server_shuts_down_beside_the_application_s_own() {
+    let (running, http, url) = hosted(tools(Duration::from_millis(500))).await;
+    let rest = listen(url.clone()).await;
+    let answer = call(&url, "application/json", "stuck", json!({}));
+    pause(200).await;
+
+    let started = std::time::Instant::now();
+    futures::future::join(running.shutdown(), http.shutdown(Duration::from_secs(10))).await;
+    assert_quick(started);
+
+    assert_listen_result(&rest.await);
+    let (status, body) = answer.await;
+    assert_eq!(status, 503, "{body}");
+    assert_shutting_down(&body, json!(1));
+}
+
+async fn shutting_down_a_hosted_server_waits_for_its_requests() {
+    let (running, http, url) = hosted(tools(Duration::from_secs(10))).await;
+    let answer = call(&url, "application/json", "slow", json!({}));
+    pause(100).await;
+
+    let started = std::time::Instant::now();
+    running.shutdown().await;
+    assert!(
+        started.elapsed() >= Duration::from_millis(100),
+        "returned while a request was running"
+    );
+    assert_quick(started);
+
+    let (status, body) = answer.await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("done"), "{body}");
+    http.shutdown(Duration::from_secs(1)).await;
+}
+
+/// The application may still hold the handler and serve it.
+async fn a_handler_that_outlives_its_server_answers_503(dropped: bool) {
+    let (running, http, url) = hosted(tools(Duration::from_secs(10))).await;
+    if dropped {
+        drop(running);
+    } else {
+        running.shutdown().await;
+    }
+    let (status, body) = call(&url, "application/json", "echo", json!({ "text": "hi" })).await;
+    assert_eq!(status, 503, "{body}");
+    assert_shutting_down(&body, Value::Null);
+    http.shutdown(Duration::from_secs(1)).await;
+}
+
+async fn a_request_still_being_read_is_refused_at_shutdown() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (server, _) = server(tools(Duration::from_secs(10))).await;
+    let addr = server.local_addr().unwrap();
+    let mut sending = client(async move {
+        let mut socket = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+             Accept: application/json\r\nMCP-Protocol-Version: 2026-07-28\r\n\
+             Mcp-Method: tools/call\r\nMcp-Name: echo\r\nContent-Length: 400\r\n\r\n{{\"jsonrpc\":"
+        );
+        socket.write_all(request.as_bytes()).await.unwrap();
+        socket
+    })
+    .await;
+    pause(200).await;
+    let answer = client(async move {
+        let mut bytes = Vec::new();
+        let mut chunk = [0; 1024];
+        while let Ok(read @ 1..) = sending.read(&mut chunk).await {
+            bytes.extend_from_slice(&chunk[..read]);
+        }
+        String::from_utf8(bytes).unwrap()
+    });
+
+    let started = std::time::Instant::now();
+    server.shutdown().await;
+    assert_quick(started);
+
+    let answer = answer.await;
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    let body = answer.split("\r\n\r\n").nth(1).expect("a body");
+    assert_shutting_down(body, Value::Null);
+}
+
+/// Records that it ran to its end, a while after its 202 has gone.
+struct Marks(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+#[async_trait::async_trait]
+impl turul_mcp_server::McpHandler for Marks {
+    async fn handle(&self, _params: Option<Value>) -> McpResult<Value> {
+        pause(300).await;
+        self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(Value::Null)
+    }
+
+    fn supported_methods(&self) -> Vec<String> {
+        vec!["notifications/test/marked".to_string()]
+    }
+}
+
+async fn a_notification_handler_has_the_grace() {
+    let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (server, url) = server(tools(Duration::from_secs(10)).handler(Marks(ran.clone()))).await;
+    let status = client(async move {
+        reqwest::Client::new()
+            .post(url)
+            .header("Accept", "application/json")
+            .header("MCP-Protocol-Version", "2026-07-28")
+            .header("Mcp-Method", "notifications/test/marked")
+            .json(&json!({
+                "jsonrpc": "2.0", "method": "notifications/test/marked",
+                "params": { "_meta": meta() }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .status()
+            .as_u16()
+    })
+    .await;
+    assert_eq!(status, 202);
+
+    server.shutdown().await;
+    assert!(
+        ran.load(std::sync::atomic::Ordering::SeqCst),
+        "shutdown did not wait for the handler"
     );
 }
 
@@ -319,6 +513,36 @@ async fn shutdown_answers_a_request_that_outlasts_the_grace(accept: &'static str
 }
 
 mod on_tokio {
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_hosted_server_shuts_down_beside_the_application_s_own() {
+        super::a_hosted_server_shuts_down_beside_the_application_s_own().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn shutting_down_a_hosted_server_waits_for_its_requests() {
+        super::shutting_down_a_hosted_server_waits_for_its_requests().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_handler_answers_503_after_shutdown() {
+        super::a_handler_that_outlives_its_server_answers_503(false).await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_handler_answers_503_after_its_server_is_dropped() {
+        super::a_handler_that_outlives_its_server_answers_503(true).await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_request_still_being_read_is_refused_at_shutdown() {
+        super::a_request_still_being_read_is_refused_at_shutdown().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
+    async fn a_notification_handler_has_the_grace() {
+        super::a_notification_handler_has_the_grace().await;
+    }
+
     #[cfg(feature = "ext-tasks")]
     #[turul_rt::test(runtime = turul_rt_tokio::Runtime, worker_threads = 2)]
     async fn a_task_runs_after_its_request_and_is_read_back() {
@@ -357,6 +581,36 @@ mod on_tokio {
 }
 
 mod on_native {
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_hosted_server_shuts_down_beside_the_application_s_own() {
+        super::a_hosted_server_shuts_down_beside_the_application_s_own().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn shutting_down_a_hosted_server_waits_for_its_requests() {
+        super::shutting_down_a_hosted_server_waits_for_its_requests().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_handler_answers_503_after_shutdown() {
+        super::a_handler_that_outlives_its_server_answers_503(false).await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_handler_answers_503_after_its_server_is_dropped() {
+        super::a_handler_that_outlives_its_server_answers_503(true).await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_request_still_being_read_is_refused_at_shutdown() {
+        super::a_request_still_being_read_is_refused_at_shutdown().await;
+    }
+
+    #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
+    async fn a_notification_handler_has_the_grace() {
+        super::a_notification_handler_has_the_grace().await;
+    }
+
     #[cfg(feature = "ext-tasks")]
     #[turul_rt::test(runtime = turul_rt_native::Runtime, worker_threads = 2)]
     async fn a_task_runs_after_its_request_and_is_read_back() {

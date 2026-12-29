@@ -11,6 +11,11 @@ use turul_rt_core::{RuntimeHandle, TaskScope};
 
 use crate::{McpServer, Result};
 
+/// How long, after the grace, connections have to take the answers to what was cut off.
+const DRAIN: Duration = Duration::from_secs(10);
+/// How often `shutdown` looks at what is still running.
+const POLL: Duration = Duration::from_millis(20);
+
 /// A started server. Dropping it stops the server at once; [`shutdown`](Self::shutdown) lets
 /// requests finish.
 pub struct RunningMcpServer {
@@ -105,44 +110,61 @@ impl RunningMcpServer {
     ///
     /// - no task is created from here on;
     /// - every `subscriptions/listen` stream ends with its result;
-    /// - no connection is accepted, and requests and tasks have the grace set with
-    ///   [`shutdown_grace`](crate::McpServerBuilder::shutdown_grace) to finish;
-    /// - a task that waits for input, or is still running after the grace, is cancelled and
-    ///   becomes `failed`.
+    /// - a request still being received is answered 503;
+    /// - no connection is accepted, and requests, notification handlers and tasks have the
+    ///   grace set with [`shutdown_grace`](crate::McpServerBuilder::shutdown_grace) to finish;
+    /// - what is left after it is cancelled: a request is answered -32603, "server shutting
+    ///   down", and a task becomes `failed`, as does one that waits for input, without using
+    ///   up the grace;
+    /// - the handler answers 503 from then on.
     ///
-    /// An application that hosts the handler stops its own HTTP server beside this call.
+    /// This returns within the grace plus 10 s: the last answers are still being written
+    /// after the grace ends. It waits for the requests an application's own HTTP server
+    /// passed to the handler, and that server is the application's to stop, beside this call.
     pub async fn shutdown(mut self) {
         #[cfg(feature = "ext-tasks")]
         if let Some(tasks) = &self.tasks {
             tasks.close_admission();
         }
-        self.handler.stream_manager().close_listen_streams();
+        let streams = self.handler.stream_manager();
+        let lifecycle = streams.lifecycle();
+        lifecycle.begin_shutdown();
         let http = self.http.take();
         let grace = self.grace;
-        // Not on the scope: an application's own server may still be answering when this
-        // returns.
         let runtime = RuntimeHandle::current();
-        let streams = self.handler.stream_manager();
-        let timer = runtime.clone();
-        drop(runtime.spawn(async move {
-            timer.sleep_until(timer.now() + grace).await;
-            streams.cut_requests();
-        }));
         let requests = async {
+            let answered = async {
+                while lifecycle.answering() > 0 {
+                    runtime.sleep_until(runtime.now() + POLL).await;
+                }
+            };
+            let _ = runtime.timeout(grace, answered).await;
+            lifecycle.stop();
+        };
+        let connections = async {
             if let Some(http) = http {
-                // The answers to cut requests still have to be written.
-                http.shutdown(grace + Duration::from_secs(10)).await;
+                http.shutdown(grace + DRAIN).await;
             }
         };
+        let served = futures::future::join(requests, connections);
         #[cfg(feature = "ext-tasks")]
         match &self.tasks {
             Some(tasks) => {
-                futures::future::join(requests, tasks.finish_workers(grace)).await;
+                futures::future::join(served, tasks.finish_workers(grace)).await;
             }
-            None => requests.await,
+            None => {
+                served.await;
+            }
         }
         #[cfg(not(feature = "ext-tasks"))]
-        requests.await;
+        served.await;
         self.scope.cancel();
+    }
+}
+
+impl Drop for RunningMcpServer {
+    /// Answers what is still running, and every later request to the handler, with an error.
+    fn drop(&mut self) {
+        self.handler.stream_manager().lifecycle().stop();
     }
 }

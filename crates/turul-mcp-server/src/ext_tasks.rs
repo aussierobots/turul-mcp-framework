@@ -25,14 +25,16 @@
 //! isolation applies. An operator who needs isolation between
 //! mutually-untrusting callers must configure OAuth.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use turul_rt_core::{JoinHandle, ScopeHandle};
 
 use async_trait::async_trait;
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
 use serde_json::Value;
 use tracing::{debug, warn};
 use turul_mcp_ext_tasks::v2026_07_28::lifecycle::{
@@ -133,6 +135,39 @@ struct Worker {
     finishing: bool,
 }
 
+/// Whether a refused terminal write leaves nothing to settle: the task is terminal already, or
+/// is gone. Any other error means the store did not take the write.
+fn already_settled(error: &TaskStoreError) -> bool {
+    matches!(
+        error,
+        TaskStoreError::InvalidStatus { .. } | TaskStoreError::NotFound(_)
+    )
+}
+
+/// Held by a worker. A worker that ends, by returning or by panicking, while it is still
+/// recorded has not settled its task, which `shutdown` then does.
+struct Ending {
+    runtime: Arc<ExtTasksRuntime>,
+    task_id: String,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let runtime = &self.runtime;
+        let mut workers = runtime
+            .workers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if workers.remove(&self.task_id).is_some() {
+            let mut unsettled = runtime
+                .unsettled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            unsettled.push(std::mem::take(&mut self.task_id));
+        }
+    }
+}
+
 /// Counts an admitted creation until its worker is recorded.
 struct Admitted<'a>(&'a AtomicUsize);
 
@@ -145,6 +180,8 @@ impl Drop for Admitted<'_> {
 /// How long cancelled workers have to stop, and how long their tasks then have to be settled.
 const CANCEL_WAIT: Duration = Duration::from_secs(1);
 const SETTLE_WAIT: Duration = Duration::from_secs(5);
+/// How long after the store refused to mark a task `failed` it is asked again.
+const SETTLE_RETRY: Duration = Duration::from_millis(500);
 /// How often `shutdown` looks at the workers that are left.
 const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
 
@@ -162,6 +199,8 @@ pub struct ExtTasksRuntime {
     /// which the worker observes on its next poll. This only makes the local
     /// case immediate.
     workers: Mutex<HashMap<String, Worker>>,
+    /// Tasks whose worker here ended without their outcome being stored.
+    unsettled: Mutex<Vec<String>>,
     /// Set when the server shuts down; no task is created after.
     closed: AtomicBool,
     /// Creations that were admitted and have not recorded their worker yet.
@@ -176,6 +215,7 @@ impl ExtTasksRuntime {
         Self {
             store,
             workers: Mutex::new(HashMap::new()),
+            unsettled: Mutex::new(Vec::new()),
             closed: AtomicBool::new(false),
             creating: AtomicUsize::new(0),
             scope: OnceLock::new(),
@@ -243,30 +283,71 @@ impl ExtTasksRuntime {
             .timeout(CANCEL_WAIT, futures::future::join_all(handles))
             .await;
 
-        let mut unsettled: std::collections::BTreeSet<String> = ids.into_iter().collect();
+        let mut unsettled: BTreeSet<String> = ids.into_iter().collect();
         let settle = async {
-            // Creations still running, and outcomes being written.
-            while self.creating.load(Ordering::SeqCst) > 0
-                || self.worker_ids().len() > self.running_workers().len()
-            {
-                crate::rt::sleep(SHUTDOWN_POLL).await;
-            }
-            for id in self.worker_ids() {
-                unsettled.extend(self.cancel_worker(&id).map(|(id, _)| id));
-            }
-            for id in unsettled.clone() {
-                let error = serde_json::json!({ "code": -32603, "message": "server shut down" });
-                // A result or a cancel that came first stays.
-                if let Err(e) = self.store.fail(&id, error).await {
-                    debug!(task_id = id, error = %e, "task was already settled");
+            let mut writes: FuturesUnordered<_> = unsettled
+                .iter()
+                .cloned()
+                .map(|id| self.mark_failed(id))
+                .collect();
+            loop {
+                // Workers recorded late, by a creation that was still running, and those that
+                // ended without their outcome being stored.
+                let mut late: Vec<String> = self
+                    .worker_ids()
+                    .iter()
+                    .filter_map(|id| self.cancel_worker(id))
+                    .map(|(id, _)| id)
+                    .collect();
+                late.append(&mut self.unsettled.lock().expect("unsettled lock"));
+                for id in late {
+                    unsettled.insert(id.clone());
+                    writes.push(self.mark_failed(id));
                 }
-                unsettled.remove(&id);
+                // A worker still recorded is writing its outcome.
+                if writes.is_empty()
+                    && self.creating.load(Ordering::SeqCst) == 0
+                    && self.worker_ids().is_empty()
+                {
+                    break;
+                }
+                match runtime.timeout(SHUTDOWN_POLL, writes.next()).await {
+                    Ok(Some(id)) => {
+                        unsettled.remove(&id);
+                    }
+                    Ok(None) => crate::rt::sleep(SHUTDOWN_POLL).await,
+                    Err(_) => {}
+                }
             }
         };
         if runtime.timeout(SETTLE_WAIT, settle).await.is_err() {
+            unsettled.extend(self.worker_ids());
+            unsettled.extend(self.unsettled.lock().expect("unsettled lock").drain(..));
             for id in unsettled {
-                warn!(task_id = id, "task not settled at shutdown");
+                warn!(
+                    task_id = id,
+                    "task not settled at shutdown; its store may still show it running"
+                );
             }
+            let creating = self.creating.load(Ordering::SeqCst);
+            if creating > 0 {
+                warn!(creating, "task creations still running at shutdown");
+            }
+        }
+    }
+
+    /// Marks a task the shutdown stopped as `failed`, asking again for as long as the store
+    /// does not take the write. Returns the id once nothing is left to settle.
+    async fn mark_failed(&self, task_id: String) -> String {
+        loop {
+            let error = serde_json::json!({ "code": -32603, "message": "server shut down" });
+            match self.store.fail(&task_id, error).await {
+                Ok(_) => return task_id,
+                // A result or a `tasks/cancel` that came first stays.
+                Err(e) if already_settled(&e) => return task_id,
+                Err(e) => warn!(task_id, error = %e, "task store did not take the failure"),
+            }
+            crate::rt::sleep(SETTLE_RETRY).await;
         }
     }
 
@@ -287,11 +368,13 @@ impl ExtTasksRuntime {
 
     /// Cancels a worker that is not writing its outcome, and forgets it.
     fn cancel_worker(&self, task_id: &str) -> Option<(String, JoinHandle<()>)> {
-        let mut workers = self.workers.lock().expect("workers lock");
-        if workers.get(task_id).is_none_or(|w| w.finishing) {
-            return None;
-        }
-        let worker = workers.remove(task_id)?;
+        let worker = {
+            let mut workers = self.workers.lock().expect("workers lock");
+            if workers.get(task_id).is_none_or(|w| w.finishing) {
+                return None;
+            }
+            workers.remove(task_id)?
+        };
         worker.handle.abort();
         Some((task_id.to_string(), worker.handle))
     }
@@ -357,7 +440,7 @@ impl ExtTasksRuntime {
         if self.closed.load(Ordering::SeqCst) {
             return Err(McpError::JsonRpcError {
                 code: -32603,
-                message: "server shutting down".to_string(),
+                message: turul_http_mcp_server::SHUTTING_DOWN.to_string(),
                 data: None,
             });
         }
@@ -388,6 +471,10 @@ impl ExtTasksRuntime {
             .get()
             .expect("a creation runs on it")
             .spawn(async move {
+                let _ending = Ending {
+                    runtime: Arc::clone(&runtime),
+                    task_id: worker_task_id.clone(),
+                };
                 runtime.worker(worker_task_id, tool, args, session).await;
             });
         workers.insert(
@@ -479,8 +566,13 @@ impl ExtTasksRuntime {
                         .await
                     {
                         Ok(state) => self.notify(&session, &state).await,
+                        Err(e) if already_settled(&e) => {
+                            debug!(task_id, error = %e, "task was settled before it could ask");
+                            self.forget(&task_id);
+                            return;
+                        }
                         Err(e) => {
-                            warn!(task_id, error = %e, "require_input rejected (task likely cancelled)");
+                            warn!(task_id, error = %e, "input request not stored");
                             return;
                         }
                     }
@@ -505,12 +597,14 @@ impl ExtTasksRuntime {
                             // instances falls out of this for free.
                             Ok(Some(s)) if s.status.is_terminal() => {
                                 debug!(task_id, status = ?s.status, "task reached a terminal status while parked");
+                                self.forget(&task_id);
                                 break None;
                             }
                             // Still `input_required`; keep waiting.
                             Ok(Some(_)) => {}
                             Ok(None) => {
                                 debug!(task_id, "task disappeared while parked (deleted or swept)");
+                                self.forget(&task_id);
                                 break None;
                             }
                             Err(e) => {
@@ -558,14 +652,24 @@ impl ExtTasksRuntime {
             Ok(result) => self.store.complete(task_id, result).await,
             Err(error) => self.store.fail(task_id, error).await,
         };
-        self.workers.lock().expect("workers lock").remove(task_id);
         match stored {
             Ok(state) => {
+                self.forget(task_id);
                 debug!(task_id, "task reached terminal status");
                 self.notify(session, &state).await;
             }
-            Err(e) => warn!(task_id, error = %e, "terminal write rejected (task likely cancelled)"),
+            Err(e) if already_settled(&e) => {
+                self.forget(task_id);
+                debug!(task_id, error = %e, "task was already settled");
+            }
+            // The worker stays recorded, so `shutdown` marks the task failed.
+            Err(e) => warn!(task_id, error = %e, "task outcome not stored"),
         }
+    }
+
+    /// Forgets a worker whose task has nothing left to settle.
+    fn forget(&self, task_id: &str) {
+        self.workers.lock().expect("workers lock").remove(task_id);
     }
 
     /// Delivers `tasks/update` responses to the store, which the parked worker
@@ -600,7 +704,9 @@ impl ExtTasksRuntime {
             // worker on any instance — including one parked waiting for input
             // — sees it on its next poll and stops. Aborting here just makes
             // the same-instance case immediate.
-            if let Some(worker) = self.workers.lock().expect("workers lock").remove(task_id) {
+            // Bound first: a dropped worker takes the lock too.
+            let worker = self.workers.lock().expect("workers lock").remove(task_id);
+            if let Some(worker) = worker {
                 worker.handle.abort();
             }
         }
