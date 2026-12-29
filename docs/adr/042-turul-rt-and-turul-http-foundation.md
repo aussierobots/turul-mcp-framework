@@ -411,3 +411,5 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   The errors of section 9 are built: each store on construction, the client's
   reqwest parts on `connect`, and `hardened_validator` when called inside a
   turul-rt runtime that is not Tokio's, since it may be built before any runtime.
+- **2026-12-29**: OAuth on turul-http's transport, as section 9 describes;
+  `ci/turul-jwt-validator.rev` pins the validator.

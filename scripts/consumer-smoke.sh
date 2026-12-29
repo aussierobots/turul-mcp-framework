@@ -73,6 +73,7 @@ if [ "$PUBLISHED" = "0" ]; then
 # Pre-publish: resolve the turul crates from this working tree.
 [patch.crates-io]
 turul-rt = { path = "$REPO/.turul/turul-rt/crates/turul-rt" }
+turul-jwt-validator = { path = "$REPO/.turul/turul-jwt-validator" }
 turul-mcp-server = { path = "$REPO/crates/turul-mcp-server" }
 turul-mcp-derive = { path = "$REPO/crates/turul-mcp-derive" }
 turul-mcp-builders = { path = "$REPO/crates/turul-mcp-builders" }

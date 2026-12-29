@@ -27,6 +27,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `StreamExt::next`. `McpClient::stream_handler` returns a guard that derefs to
   `StreamHandler`, whose `set_receiver`, `set_response_sender` and `start` are
   private. `McpClientError::Connection` is removed; the client never produced it.
+- **OAuth without Tokio.** `turul-mcp-oauth` gains
+  `hardened_validator_with_transport`, which applies the same settings and URI
+  rule as `hardened_validator` and fetches keys through any `JwksTransport`, such
+  as turul-jwt-validator's `TurulHttpTransport`. `JwksTransport`, `JwksResponse`
+  and `TransportFuture` are re-exported.
+  **Breaking** for `default-features = false`: the reqwest fetch is the new
+  default feature `jwks`, and `hardened_validator` and `oauth_resource_server`
+  need it. `aws_lc_rs` and `rust_crypto` now select the signature backend only.
 - **What needs Tokio says so.** On another backend the SQLite, PostgreSQL and
   DynamoDB stores, `hardened_validator`, the client's reqwest transports and OAuth
   client credentials, and `LambdaMcpServerBuilder::build` return an error naming

@@ -107,7 +107,7 @@ let middleware = Arc::new(OAuthResourceMiddleware::new(validator, metadata));
 `aws_lc_rs` is on by default. To use RustCrypto:
 
 ```toml
-turul-mcp-oauth = { version = "0.4.10", default-features = false, features = ["protocol-2026-07-28", "rust_crypto"] }
+turul-mcp-oauth = { version = "0.4.11", default-features = false, features = ["protocol-2026-07-28", "jwks", "rust_crypto"] }
 ```
 
 Enable exactly one. With neither, `hardened_validator` and
@@ -120,6 +120,19 @@ also `aws_lc_rs`.
 If you cannot control the graph, install a provider at startup with
 `jsonwebtoken::crypto::aws_lc::DEFAULT_PROVIDER.install_default()` (or the
 `rust_crypto` one).
+
+## Without Tokio
+
+The default feature `jwks` fetches keys with reqwest, which needs a Tokio runtime.
+On another turul-rt backend, leave it out and give the validator turul-jwt-validator's
+turul-http transport (its `turul_http` feature):
+
+```rust,ignore
+let transport = TurulHttpTransport::new(Net::current()?)?;
+let validator = hardened_validator_with_transport(jwks_uri, audience, transport)?;
+```
+
+Build the middleware from it as in Manual Configuration.
 
 ## Example
 

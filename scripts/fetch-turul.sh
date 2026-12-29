@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .turul
-for name in turul-rt turul-http; do
+for name in turul-rt turul-http turul-jwt-validator; do
   rev=$(cat "ci/$name.rev")
   dir=.turul/$name
   [ -d "$dir/.git" ] || git clone --quiet --no-checkout "https://github.com/aussierobots/$name" "$dir"

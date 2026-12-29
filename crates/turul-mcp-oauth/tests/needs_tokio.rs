@@ -1,7 +1,7 @@
 //! On a backend other than Tokio, the reqwest key fetch returns an error rather than
 //! panic.
 
-#![cfg(any(feature = "aws_lc_rs", feature = "rust_crypto"))]
+#![cfg(all(feature = "jwks", any(feature = "aws_lc_rs", feature = "rust_crypto")))]
 
 #[turul_rt::test(runtime = turul_rt_native::Runtime)]
 async fn the_reqwest_validator_names_itself_and_tokio() {

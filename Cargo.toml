@@ -268,7 +268,7 @@ turul-http = { path = ".turul/turul-http/crates/turul-http", version = "0.0.1" }
 # turul-mcp-oauth::jwt. Published crates.io pin (not a path dep) so the branch
 # builds without a sibling checkout. Neither this nor `jsonwebtoken` below names
 # a crypto backend: each crate's `aws_lc_rs` / `rust_crypto` feature does.
-turul-jwt-validator = { version = "0.4", default-features = false }
+turul-jwt-validator = { path = ".turul/turul-jwt-validator", version = "0.4.2", default-features = false }
 
 # Internal crate dependencies.
 # Per-crate independent versioning: each crate publishes at its own semver.

@@ -24,6 +24,7 @@ turul-mcp-client = { path = "../crates/turul-mcp-client", version = "0.4", defau
 ] }
 turul-mcp-oauth = { path = "../crates/turul-mcp-oauth", version = "0.4", default-features = false, features = [
   "protocol-2026-07-28",
+  "jwks",
 ] }
 turul-mcp-server = { path = "../crates/turul-mcp-server", version = "0.4", default-features = false, features = [
   "http",
