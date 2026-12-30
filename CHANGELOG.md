@@ -97,6 +97,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     5 s, and logs what it could not settle.
 
   The handler of a server that was shut down or dropped answers 503.
+- **From `turul-rpc` 0.2.6**: `SessionContext::new(session_id)`, `typed(function)`
+  and `TypedError<E>`. `SessionContext` here is `turul-rpc`'s, not the one a tool
+  receives. All three are also reachable through the `turul-mcp-json-rpc-server`
+  shim. A `typed` function cannot be registered on `McpServerBuilder`, whose
+  handlers are the framework's own `McpHandler`.
 
 ### Fixed
 
