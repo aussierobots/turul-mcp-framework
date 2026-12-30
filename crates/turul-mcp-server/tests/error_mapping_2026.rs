@@ -21,6 +21,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -134,7 +136,7 @@ impl McpTool for FailingTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("errmap-2026-test")
@@ -142,13 +144,10 @@ async fn start_server() -> String {
         .tool(EchoTool::default())
         .tool(FailingTool)
         .tool(MacroFailingTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -237,7 +236,7 @@ async fn call_tool(
 /// for a client: the first is content to hand back to the model, the second is
 /// a call that never ran. Asserted here against the same server, back to back,
 /// so the distinction is pinned rather than each half read in isolation.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tool_domain_failure_is_is_error_not_a_json_rpc_error() {
     let url = start_server().await;
 
@@ -279,7 +278,7 @@ async fn tool_domain_failure_is_is_error_not_a_json_rpc_error() {
 /// handler is answered HTTP 200 with the error in the JSON-RPC body — the
 /// opposite half of the 4xx/404 cases above. A client that routes on HTTP
 /// status alone would mistake one for the other.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn handler_level_failure_is_http_200_with_the_error_in_the_body() {
     let url = start_server().await;
 
@@ -303,7 +302,7 @@ async fn handler_level_failure_is_http_200_with_the_error_in_the_body() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn unknown_method_gets_http_404_with_method_not_found() {
     let url = start_server().await;
     let (status, body) = post_method(&url, "frobnicate/run").await;
@@ -315,7 +314,7 @@ async fn unknown_method_gets_http_404_with_method_not_found() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn methods_absent_from_the_2026_schema_get_404() {
     let url = start_server().await;
     // ping/initialize/tasks/logging-setLevel/resources-subscribe have no
@@ -350,7 +349,7 @@ async fn methods_absent_from_the_2026_schema_get_404() {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn known_methods_are_unaffected() {
     let url = start_server().await;
     let (status, body) = post_method(&url, "tools/list").await;
@@ -369,7 +368,7 @@ async fn known_methods_are_unaffected() {
 /// 2025-11-25 lifecycle: `notifications/initialized` no longer takes the
 /// synchronous is-initialized path on a 2026-07-28 build, and a subsequent
 /// request is unaffected by having sent it.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn removed_notification_methods_are_acked_not_dispatched() {
     let url = start_server().await;
 
@@ -415,7 +414,7 @@ async fn removed_notification_methods_are_acked_not_dispatched() {
 /// driving a macro-authored tool could not see a domain failure at all. The
 /// assertion below fails against that old behaviour, which is what makes it
 /// worth having: `body["error"]` would be present and `body["result"]` absent.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn macro_authored_tool_failure_is_also_is_error_not_a_json_rpc_error() {
     let url = start_server().await;
 

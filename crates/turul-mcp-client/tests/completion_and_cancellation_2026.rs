@@ -68,7 +68,9 @@ impl turul_mcp_server::McpCompletion for GreetNameCompleter {
 }
 
 async fn start_2026_server() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
 
     let server = McpServer::builder()
@@ -76,13 +78,11 @@ async fn start_2026_server() -> String {
         .version("0.4.0")
         .tool(EchoTool::default())
         .completion_provider(GreetNameCompleter)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
@@ -106,7 +106,7 @@ async fn connect(url: &str) -> McpClient {
     client
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn complete_reaches_the_server_and_returns_its_suggestions() {
     use turul_mcp_protocol_2025_11_25::completion::{
         CompleteArgument, CompletionReference, PromptReference,
@@ -131,7 +131,7 @@ async fn complete_reaches_the_server_and_returns_its_suggestions() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn complete_passes_the_context_arguments_through() {
     use turul_mcp_protocol_2025_11_25::completion::{
         CompleteArgument, CompletionContext, CompletionReference, PromptReference,
@@ -158,7 +158,7 @@ async fn complete_passes_the_context_arguments_through() {
     assert_eq!(result.completion.values.len(), 3);
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn cancel_request_is_accepted_by_the_server() {
     let url = start_2026_server().await;
     let client = connect(&url).await;

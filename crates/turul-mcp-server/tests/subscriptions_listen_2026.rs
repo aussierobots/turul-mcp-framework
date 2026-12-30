@@ -12,6 +12,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -108,7 +110,7 @@ impl EmitChangesTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("subscriptions-2026-test")
@@ -117,13 +119,10 @@ async fn start_server() -> String {
         .tool(EmitChangesTool::default())
         .with_resources()
         .with_prompts()
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -196,7 +195,7 @@ where
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_acks_first_then_delivers_only_requested_types() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -330,7 +329,7 @@ async fn listen_acks_first_then_delivers_only_requested_types() {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_requires_sse_accept() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -355,21 +354,18 @@ async fn listen_requires_sse_accept() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn listen_ack_omits_unsupported_types() {
     // Server WITHOUT prompts: promptsListChanged requested but unsupported →
     // omitted from the acknowledged filter.
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("subscriptions-2026-noprompts")
         .version("0.4.0")
         .tool(EchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -416,7 +412,7 @@ async fn listen_ack_omits_unsupported_types() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resources_subscribe_capability_is_advertised_truthfully() {
     // The 2026 transport serves per-URI resources/updated via
     // subscriptions/listen, so a server WITH resources must advertise
@@ -494,7 +490,7 @@ async fn trigger_emit(client: &reqwest::Client, url: &str) {
 /// stamped with their OWN subscriptionId; and notifications/message rides
 /// neither ("the server MUST NOT deliver it on a subscriptions/listen
 /// stream").
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn concurrent_subscriptions_receive_their_own_subsets() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -562,7 +558,7 @@ async fn concurrent_subscriptions_receive_their_own_subsets() {
 
 /// Dropping one listen stream must not disturb a surviving one — the server
 /// unregisters the dropped connection and keeps delivering to the rest.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn dropping_one_subscription_leaves_others_delivering() {
     let url = start_server().await;
     let client = reqwest::Client::new();

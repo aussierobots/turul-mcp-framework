@@ -9,6 +9,8 @@
 //! id for both numeric and string ids.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -55,17 +57,14 @@ impl MixedUserMsgTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("sampling-shape-wire-2026")
         .version("0.4.0")
         .tool(MixedUserMsgTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -105,7 +104,7 @@ async fn post_call(url: &str, id: serde_json::Value) -> (reqwest::StatusCode, se
     (status, body)
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mixed_user_message_rejected_200_neg32602_id_echoed_numeric() {
     let url = start_server().await;
     let (status, body) = post_call(&url, serde_json::json!(4242)).await;
@@ -130,7 +129,7 @@ async fn mixed_user_message_rejected_200_neg32602_id_echoed_numeric() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn string_id_is_echoed() {
     let url = start_server().await;
     let (status, body) = post_call(&url, serde_json::json!("req-abc")).await;

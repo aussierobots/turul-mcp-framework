@@ -1348,7 +1348,7 @@ fn generate_test_recommendations(analysis: &CodeAnalysis) -> Vec<String> {
     recommendations
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -1399,7 +1399,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             framework: None,
             include_edge_cases: None,
         })
-        .bind_address(bind_address)
         .build()?;
 
     println!("Code Generation server running at: http://127.0.0.1:8765/mcp");
@@ -1414,6 +1413,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  - data/validation_schemas.yaml: Validation rules and schemas");
     println!("  - data/transformation_rules.md: Code transformation documentation");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(bind_address).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

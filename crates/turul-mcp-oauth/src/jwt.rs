@@ -6,7 +6,10 @@
 
 use std::time::Duration;
 
-pub use turul_jwt_validator::{JwksFetchErrorKind, JwtValidationError, JwtValidator, TokenClaims};
+pub use turul_jwt_validator::{
+    JwksFetchErrorKind, JwksResponse, JwksTransport, JwtValidationError, JwtValidator, TokenClaims,
+    TransportFuture,
+};
 
 /// The validator's own algorithm type, re-exported so callers can name
 /// algorithms for [`JwtValidator::with_algorithms`] without depending on
@@ -32,7 +35,8 @@ pub const DEFAULT_RETRY_ATTEMPTS: usize = 3;
 /// Base delay for the retry backoff.
 pub const DEFAULT_RETRY_BASE_DELAY: Duration = Duration::from_millis(100);
 
-/// Builds a [`JwtValidator`] carrying this framework's hardening policy.
+/// Builds a [`JwtValidator`] carrying this framework's hardening policy, fetching
+/// keys with reqwest.
 ///
 /// `turul-jwt-validator` ships `max_age`, the stale window and retry all
 /// disabled, so a bare [`JwtValidator::new`] validates tokens against a key it
@@ -46,8 +50,45 @@ pub const DEFAULT_RETRY_BASE_DELAY: Duration = Duration::from_millis(100);
 ///
 /// [`OAuthError::InvalidConfiguration`] if `jwks_uri` is not a valid URL, or
 /// is neither `https` nor `http` on a loopback host. Also if this crate was
-/// built with neither the `aws_lc_rs` nor the `rust_crypto` feature.
+/// built with neither the `aws_lc_rs` nor the `rust_crypto` feature, or is called
+/// on a backend other than Tokio.
+#[cfg(feature = "jwks")]
 pub fn hardened_validator(jwks_uri: &str, audience: &str) -> Result<JwtValidator, OAuthError> {
+    check_policy(jwks_uri)?;
+    // Built outside any runtime is fine; inside one that is not Tokio's, the first
+    // key fetch would panic.
+    if turul_rt_core::RuntimeHandle::try_current().is_some()
+        && tokio::runtime::Handle::try_current().is_err()
+    {
+        return Err(OAuthError::InvalidConfiguration(
+            "the jwks key fetch, built on reqwest, needs the Tokio backend (turul-rt-tokio); \
+             on another backend use hardened_validator_with_transport"
+                .to_string(),
+        ));
+    }
+    Ok(harden(JwtValidator::new(jwks_uri, audience)))
+}
+
+/// [`hardened_validator`] with keys fetched through `transport`, such as
+/// turul-jwt-validator's `TurulHttpTransport`, which needs no Tokio. The same
+/// settings and URI rule apply.
+///
+/// # Errors
+///
+/// [`OAuthError::InvalidConfiguration`] as for [`hardened_validator`], apart from
+/// the backend.
+pub fn hardened_validator_with_transport(
+    jwks_uri: &str,
+    audience: &str,
+    transport: impl JwksTransport,
+) -> Result<JwtValidator, OAuthError> {
+    check_policy(jwks_uri)?;
+    Ok(harden(JwtValidator::new_with_transport(
+        jwks_uri, audience, transport,
+    )))
+}
+
+fn check_policy(jwks_uri: &str) -> Result<(), OAuthError> {
     if cfg!(not(any(feature = "aws_lc_rs", feature = "rust_crypto"))) {
         return Err(OAuthError::InvalidConfiguration(
             "no JWT crypto backend: enable the `aws_lc_rs` or `rust_crypto` feature of \
@@ -55,11 +96,14 @@ pub fn hardened_validator(jwks_uri: &str, audience: &str) -> Result<JwtValidator
                 .to_string(),
         ));
     }
-    require_secure_jwks_uri(jwks_uri)?;
-    Ok(JwtValidator::new(jwks_uri, audience)
+    require_secure_jwks_uri(jwks_uri)
+}
+
+fn harden(validator: JwtValidator) -> JwtValidator {
+    validator
         .with_max_age(DEFAULT_MAX_AGE)
         .with_stale_window(DEFAULT_STALE_WINDOW)
-        .with_retry(DEFAULT_RETRY_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY))
+        .with_retry(DEFAULT_RETRY_ATTEMPTS, DEFAULT_RETRY_BASE_DELAY)
 }
 
 /// Rejects a JWKS URI that would fetch signing keys over plaintext.

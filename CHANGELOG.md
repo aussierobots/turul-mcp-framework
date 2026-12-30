@@ -7,8 +7,113 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - Unreleased
+
+### Breaking
+
+- **The 2026-07-28 server runs on `turul-rt` and `turul-http`.** `McpServer::{run,
+  run_http, run_with_sse_access}` and the builder's `bind_address` and `listener`
+  are compiled on 2025-11-25 only. Bind a `turul_rt::net::TcpListener` and call
+  `server.serve(listener)`, which returns a `RunningMcpServer` with `failed()` and
+  `shutdown()`; an application with its own HTTP server calls `start()` and hosts
+  its `handler()`. Custom routes take and return `RouteBody` (`turul_http::Body`);
+  `route_body` builds one.
+- **`McpClientBuilder::build()` returns `McpClientResult<McpClient>`.** What it
+  panicked on (no transport or URL, a rejected URL, OAuth credentials on a
+  transport that cannot use them) is now an error. Add `?`.
+- **Client streams are `Stream`s, not tokio channels.**
+  `Transport::send_request_streaming` returns a `MessageStream` and
+  `start_event_listener` an `EventReceiver`, both boxed streams: read them with
+  `StreamExt::next`. `McpClient::stream_handler` returns a guard that derefs to
+  `StreamHandler`, whose `set_receiver`, `set_response_sender` and `start` are
+  private. `McpClientError::Connection` is removed; the client never produced it.
+- **Connections that are gone end.** With the pinned turul-rt, TCP keepalive is on
+  for a server's listener and for the turul-http client, and the listen backlog is
+  1024 and configurable. A subscriber that stops reading, or vanishes with data in
+  flight, is released by `TcpOptions::accept_user_timeout` on the listener's `Net`;
+  it is off by default, and without it a vanished peer takes about 15 minutes.
+- **OAuth without Tokio.** `turul-mcp-oauth` gains
+  `hardened_validator_with_transport`, which applies the same settings and URI
+  rule as `hardened_validator` and fetches keys through any `JwksTransport`, such
+  as turul-jwt-validator's `TurulHttpTransport`. `JwksTransport`, `JwksResponse`
+  and `TransportFuture` are re-exported.
+  **Breaking** for `default-features = false`: the reqwest fetch is the new
+  default feature `jwks`, and `hardened_validator` and `oauth_resource_server`
+  need it. `aws_lc_rs` and `rust_crypto` now select the signature backend only.
+- **What needs Tokio says so.** On another backend the SQLite, PostgreSQL and
+  DynamoDB stores, `hardened_validator`, the client's reqwest transports and OAuth
+  client credentials, and `LambdaMcpServerBuilder::build` return an error naming
+  the part, where they panicked or failed at first use.
+- **No public item of the 2026-07-28 build names a tokio, hyper or reqwest type**,
+  outside the Lambda crate and the client's `reqwest` feature.
+  `SessionContext::should_log_sync` and `McpSession::subscribe_events`,
+  `SessionManager::{get_session_event_receiver, subscribe_all_session_events}`
+  are compiled on 2025-11-25 only, and so is `From<hyper::Error>` for
+  `HttpMcpError`. The HTTP server crate's internals (`StreamManager`,
+  `StreamableHttpHandler`, `HttpMcpServer`, the response helpers) are hidden and not
+  public API.
+- **reqwest is the client feature `reqwest`**, on by default. A build with
+  `default-features = false` adds `"reqwest"`, on wasm32 too, or passes its own
+  client to `McpClientBuilder::http_client`. `HttpTransport::{new, with_config,
+  with_client}`, `TransportFactory` and `SseTransport` need the feature.
+- **A Lambda server runs inside a `turul-rt` runtime** (2026-07-28). Use
+  `#[turul_rt::main(backend = "tokio")]`; `handler()` returns an error outside one.
+  The body of a streamed response is `LambdaStreamingBody`, whose error is
+  `turul_http::BodyError`, so that a custom route can stream its own body.
+- **The 2026-07-28 build has no built-in rate limiter.** `RateLimitConfig` and
+  `SecurityMiddleware::{with_rate_limiting, without_rate_limiting, cleanup}` are
+  compiled on 2025-11-25 only.
+
+  What this means for a deployment: nothing is limited less than before. The
+  limiter counted per session, every 2026-07-28 request has a session id of its
+  own, so it never refused a request there. The server limits no request rate.
+  Limit it in middleware keyed by the authenticated caller, or in front of the
+  server (gateway, load balancer, WAF).
+
+### Added
+
+- **The client runs on a `turul_http::HttpClient`** given to
+  `McpClientBuilder::http_client` (or `HttpTransport::with_http_client`), on either
+  `turul-rt` backend or wasm32. The application builds it, and with it the TLS
+  roots and crypto provider. A redirect is returned as an error and proxy variables
+  are not used; HTTP/2, proxies and redirects stay with reqwest.
+- **Workload classes** (2026-07-28). Discovery, the lists, and reading, updating
+  and cancelling a task are `turul_rt` `Control` work; tools and everything else
+  are `User`. `McpServerBuilder::{tool_class, default_tool_class}` make a tool
+  that computes for long `Cpu` (`turul_mcp_server::TaskClass`). A backend with
+  compute or control workers configured (the native one) runs such work on them;
+  on Tokio everything runs where it did.
+- **Graceful shutdown** (2026-07-28). `RunningMcpServer::shutdown`:
+  - ends every `subscriptions/listen` stream with its result;
+  - refuses a new task, and a request still being received, with -32603 "server
+    shutting down" (HTTP 503 where no response head was sent);
+  - gives requests, notification handlers and tasks the grace set with
+    `McpServerBuilder::shutdown_grace` (30 s by default), then cancels what is left:
+    a request is answered -32603, and a task, like one waiting for input, becomes
+    `failed`;
+  - returns within the grace plus 10 s, the time connections have to take the last
+    answers;
+  - writes a task's failure again while the task store does not take it, for up to
+    5 s, and logs what it could not settle.
+
+  The handler of a server that was shut down or dropped answers 503.
+- **From `turul-rpc` 0.2.6**: `SessionContext::new(session_id)`, `typed(function)`
+  and `TypedError<E>`. `SessionContext` here is `turul-rpc`'s, not the one a tool
+  receives. All three are also reachable through the `turul-mcp-json-rpc-server`
+  shim. A `typed` function cannot be registered on `McpServerBuilder`, whose
+  handlers are the framework's own `McpHandler`.
+  The shim's `prelude` also gains `ToJsonRpcError`, `JsonRpcErrorObject` and, with
+  `streams`, `JsonRpcFrame`, `StreamingJsonRpcDispatcher` and
+  `StreamingJsonRpcHandler`. The shim already exposed these five by other paths.
+
 ### Fixed
 
+- **Dropping a `SubscriptionStream` closes its connection at once** (client). A
+  reader task kept the reply open until the server next sent something, so an
+  abandoned subscription stayed open on a quiet server.
+- **`resources/read` no longer keeps an entry for every request** (2026-07-28).
+  The rate limiter filed each request under its session id, so memory grew by
+  about 200 bytes per read, without authentication being needed.
 - **`McpError::JsonRpcError` with a code outside -32099..-32000 no longer panics**
   (2026-07-28 and 2025-11-25). The server answered HTTP 500 where it should have
   sent the error. The 2025-11-25 protocol crate takes this one change.

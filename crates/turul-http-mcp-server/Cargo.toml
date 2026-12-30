@@ -14,8 +14,8 @@ categories = ["network-programming"]
 
 [features]
 default = ["sse", "protocol-2026-07-28"]
-protocol-2025-11-25 = ["turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25"]
-protocol-2026-07-28 = ["turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "dep:turul-mcp-ext-tasks"]
+protocol-2025-11-25 = ["dep:hyper-util", "turul-mcp-protocol/protocol-2025-11-25", "turul-mcp-session-storage/protocol-2025-11-25"]
+protocol-2026-07-28 = ["turul-mcp-protocol/protocol-2026-07-28", "turul-mcp-session-storage/protocol-2026-07-28", "dep:turul-mcp-ext-tasks", "dep:turul-http", "dep:turul-rt-core"]
 sse = []          # Server-Sent Events support
 
 [dependencies]
@@ -25,6 +25,9 @@ turul-mcp-session-storage = { path = "../turul-mcp-session-storage", version = "
 # Owner of the Tasks extension identifier and its -32021 payload (ADR-028,
 # 2026-11-14): wire layer only, no storage features.
 turul-mcp-ext-tasks = { workspace = true, optional = true }
+# The 2026-07-28 build's HTTP server.
+turul-http = { workspace = true, features = ["hyper"], optional = true }
+turul-rt-core = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 async-trait.workspace = true
@@ -36,7 +39,7 @@ async-stream.workspace = true
 # HTTP server dependencies
 tokio.workspace = true
 hyper.workspace = true
-hyper-util.workspace = true
+hyper-util = { workspace = true, optional = true }
 tokio-stream.workspace = true
 http.workspace = true
 http-body-util.workspace = true
@@ -47,4 +50,7 @@ lazy_static.workspace = true
 chrono = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt-tokio.workspace = true
+turul-http = { workspace = true, features = ["hyper"] }
 tokio = { workspace = true, features = ["test-util"] }

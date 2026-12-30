@@ -2,6 +2,7 @@
 
 use anyhow::Result;
 use futures::Stream;
+use futures::StreamExt;
 use serde_json::json;
 use std::time::Duration;
 use tokio::time::timeout;
@@ -116,7 +117,7 @@ async fn test_streaming_json_frames() -> Result<()> {
         let mut received_events = Vec::new();
 
         // Listen for progress notifications with timeout to avoid hanging
-        while let Some(event) = timeout(Duration::from_millis(100), events.recv())
+        while let Some(event) = timeout(Duration::from_millis(100), events.next())
             .await
             .ok()
             .flatten()

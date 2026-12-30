@@ -7,6 +7,7 @@ license.workspace = true
 description = "Fixture server for the upstream @modelcontextprotocol/conformance suite"
 
 [dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 # `ext-tasks` for the SEP-2663 fixtures. Those scenarios are UNSCORED, but they
 # are the only external check that can exist for our tasks wire format — no SDK
 # implements SEP-2663 client-side.

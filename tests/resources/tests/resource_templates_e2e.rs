@@ -461,7 +461,8 @@ async fn test_mcp_client_list_resource_templates() {
     let client: McpClient = McpClientBuilder::new()
         .with_url(&url)
         .expect("Failed to parse URL")
-        .build();
+        .build()
+        .expect("Failed to build the client");
 
     client
         .connect()
@@ -516,7 +517,8 @@ async fn test_mcp_client_list_resource_templates_paginated() {
     let client: McpClient = McpClientBuilder::new()
         .with_url(&url)
         .expect("Failed to parse URL")
-        .build();
+        .build()
+        .expect("Failed to build the client");
 
     client
         .connect()

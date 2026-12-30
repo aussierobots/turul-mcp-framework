@@ -8,6 +8,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -73,18 +75,15 @@ impl GoodShapeSamplerTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("sampling-shape-2026")
         .version("0.4.0")
         .tool(BadShapeSamplerTool::default())
         .tool(GoodShapeSamplerTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -124,7 +123,7 @@ async fn call_tool(url: &str, tool: &str) -> (reqwest::StatusCode, serde_json::V
     (status, body)
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn invalid_sampling_message_shape_is_rejected_with_invalid_params() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "bad_shape_sampler").await;
@@ -135,7 +134,7 @@ async fn invalid_sampling_message_shape_is_rejected_with_invalid_params() {
     assert_eq!(body["error"]["code"], -32602, "{body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn valid_sampling_message_shape_reaches_input_required() {
     let url = start_server().await;
     let (status, body) = call_tool(&url, "good_shape_sampler").await;

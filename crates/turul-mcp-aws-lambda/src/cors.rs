@@ -302,7 +302,11 @@ mod tests {
         assert!(validate_config(&config).is_err());
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_cors_headers_injection() {
         let config = CorsConfig::default();
         let mut response = LambdaResponse::builder()
@@ -346,7 +350,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_custom_expose_headers_not_mutated_by_injection() {
         // Caller-supplied expose_headers wins as-is. Injection must not
         // augment or rewrite the list — consumers control the surface.
@@ -395,7 +403,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_stateless_response_does_not_advertise_session_header() {
         // 2026-07-28 removed protocol-level sessions. The transport ignores an
         // inbound `Mcp-Session-Id` and never mints one, so neither the request
@@ -424,7 +436,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_stateful_response_advertises_session_header() {
         // 2025-11-25 clients MUST send `Mcp-Session-Id` after initialization
         // and MUST read it off the initialize response, so both lists name it.
@@ -442,7 +458,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_preflight_response() {
         let config = CorsConfig::default();
         let response = create_preflight_response(&config, Some("https://example.com")).unwrap();

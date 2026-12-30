@@ -109,6 +109,8 @@ members = [
   "tests-ext-tasks",
   # Client against a real OAuth resource server, per crypto backend.
   "tests-oauth-e2e",
+  # Performance baselines, built by a CI gate and run by hand.
+  "benchmarks",
   "tests/resources",
   "tests/prompts",
   "tests/tools",
@@ -193,6 +195,7 @@ default-members = [
 ]
 
 exclude = [
+  ".turul",
   # Archived examples: kept for reference, deliberately not built.
   # See EXAMPLES.md §Archived for why each was retired.
   "examples/archived",
@@ -252,11 +255,20 @@ bytes = "1"
 # every crate; 0.1 is not referenced anywhere on this branch.
 turul-rpc = { version = "0.2", default-features = false }
 
+# turul-rt and turul-http, from the clones scripts/fetch-turul.sh makes at the revisions in
+# ci/. Libraries use the contracts; examples and tests are applications and use the facade.
+turul-rt-core = { path = ".turul/turul-rt/crates/turul-rt-core", version = "0.0.1" }
+turul-rt = { path = ".turul/turul-rt/crates/turul-rt", version = "0.0.1", default-features = false }
+# The backends, which only tests name.
+turul-rt-tokio = { path = ".turul/turul-rt/crates/turul-rt-tokio", version = "0.0.1" }
+turul-rt-native = { path = ".turul/turul-rt/crates/turul-rt-native", version = "0.0.1" }
+turul-http = { path = ".turul/turul-http/crates/turul-http", version = "0.0.1" }
+
 # turul-jwt-validator — generic JWT/JWKS validator, upstream of what was
 # turul-mcp-oauth::jwt. Published crates.io pin (not a path dep) so the branch
 # builds without a sibling checkout. Neither this nor `jsonwebtoken` below names
 # a crypto backend: each crate's `aws_lc_rs` / `rust_crypto` feature does.
-turul-jwt-validator = { version = "0.4", default-features = false }
+turul-jwt-validator = { path = ".turul/turul-jwt-validator", version = "0.4.2", default-features = false }
 
 # Internal crate dependencies.
 # Per-crate independent versioning: each crate publishes at its own semver.

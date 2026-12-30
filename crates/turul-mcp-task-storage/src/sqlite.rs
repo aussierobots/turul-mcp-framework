@@ -137,6 +137,10 @@ impl SqliteTaskStorage {
 
     /// Creates SQLite task storage with custom configuration.
     pub async fn with_config(config: SqliteTaskConfig) -> Result<Self, TaskStorageError> {
+        if let Some(why) = crate::needs_tokio("SqliteTaskStorage") {
+            return Err(TaskStorageError::Generic(why));
+        }
+
         info!(
             "Initializing SQLite task storage at {:?}",
             config.database_path

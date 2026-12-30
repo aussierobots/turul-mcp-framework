@@ -1,21 +1,116 @@
-//! Runtime primitives: the one place the client spawns, sleeps, times out and
-//! reads the clock. Native re-exports tokio and `std::time`;
-//! wasm32 uses wasm-bindgen's executor, JavaScript timers and `web_time`.
+//! Where the client's tasks and timers run, and what reads the clock.
+//!
+//! On a turul-rt runtime they are that runtime's, and otherwise tokio's. On wasm32 they are
+//! the browser's, which is what a turul-rt backend there runs on too.
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use native::*;
+pub(crate) use native::{Rt, Task};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use wasm::*;
+pub(crate) use wasm::{Rt, Task};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web_time::Instant;
+
+/// A timeout ran out.
+#[derive(Debug)]
+pub(crate) struct Elapsed;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    pub(crate) use std::time::Instant;
-    pub(crate) use tokio::spawn;
-    pub(crate) use tokio::task::JoinHandle;
-    /// Deadlines on the 2026-07-28 streaming paths, the only users.
-    #[cfg(any(feature = "client-bilingual", feature = "client-2026-07-28-only"))]
-    pub(crate) use tokio::time::Instant as TimerInstant;
-    pub(crate) use tokio::time::{sleep, timeout};
+    use std::future::Future;
+    use std::time::{Duration, Instant};
+
+    use turul_rt_core::RuntimeHandle;
+
+    use super::Elapsed;
+
+    /// The runtime tasks are spawned on and timers armed on.
+    #[derive(Clone, Debug)]
+    pub(crate) enum Rt {
+        /// The turul-rt runtime the value was made on.
+        Bound(RuntimeHandle),
+        /// Whatever the caller runs on: its current turul-rt runtime, else tokio.
+        Ambient,
+    }
+
+    /// A spawned task, which can be stopped.
+    pub(crate) enum Task {
+        Turul(turul_rt_core::JoinHandle<()>),
+        Tokio(tokio::task::JoinHandle<()>),
+    }
+
+    impl Task {
+        pub(crate) fn abort(&self) {
+            match self {
+                Self::Turul(task) => task.abort(),
+                Self::Tokio(task) => task.abort(),
+            }
+        }
+    }
+
+    impl Rt {
+        /// The turul-rt runtime that is current now, kept; ambient where there is none.
+        pub(crate) fn current() -> Self {
+            RuntimeHandle::try_current().map_or(Self::Ambient, Self::Bound)
+        }
+
+        /// Follows the caller.
+        #[cfg(feature = "reqwest")]
+        pub(crate) fn ambient() -> Self {
+            Self::Ambient
+        }
+
+        fn handle(&self) -> Option<RuntimeHandle> {
+            match self {
+                Self::Bound(handle) => Some(handle.clone()),
+                Self::Ambient => RuntimeHandle::try_current(),
+            }
+        }
+
+        pub(crate) fn spawn<F>(&self, future: F) -> Task
+        where
+            F: Future<Output = ()> + Send + 'static,
+        {
+            match self.handle() {
+                Some(handle) => Task::Turul(handle.spawn(future)),
+                None => Task::Tokio(tokio::spawn(future)),
+            }
+        }
+
+        /// The runtime's clock; tokio's can be paused by a test.
+        pub(crate) fn now(&self) -> Instant {
+            self.handle().map_or_else(
+                || tokio::time::Instant::now().into_std(),
+                |handle| handle.now(),
+            )
+        }
+
+        pub(crate) async fn sleep(&self, duration: Duration) {
+            match self.handle() {
+                Some(handle) => handle.sleep_until(handle.now() + duration).await,
+                None => tokio::time::sleep(duration).await,
+            }
+        }
+
+        pub(crate) async fn timeout<F: Future>(
+            &self,
+            duration: Duration,
+            future: F,
+        ) -> Result<F::Output, Elapsed> {
+            let Some(handle) = self.handle() else {
+                return tokio::time::timeout(duration, future)
+                    .await
+                    .map_err(|_| Elapsed);
+            };
+            // A duration too long to be a point in time is no limit.
+            if handle.now().checked_add(duration).is_none() {
+                return Ok(future.await);
+            }
+            handle.timeout(duration, future).await.map_err(|_| Elapsed)
+        }
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -24,58 +119,56 @@ mod wasm {
     use std::time::Duration;
 
     use futures::future::{AbortHandle, Abortable, Either, select};
+    use web_time::Instant;
 
-    pub(crate) use web_time::Instant;
-    /// Deadlines use the same clock as everything else on wasm32.
-    pub(crate) use web_time::Instant as TimerInstant;
+    use super::Elapsed;
 
-    /// A task spawned on the wasm-bindgen executor; `abort` stops it at its next poll.
-    pub(crate) struct JoinHandle<T> {
-        abort: AbortHandle,
-        _output: std::marker::PhantomData<T>,
-    }
+    /// The browser's tasks and timers.
+    #[derive(Clone, Debug)]
+    pub(crate) struct Rt;
 
-    impl<T> JoinHandle<T> {
-        pub(crate) fn abort(&self) {
-            self.abort.abort();
+    pub(crate) type Task = AbortHandle;
+
+    impl Rt {
+        pub(crate) fn current() -> Self {
+            Self
         }
-    }
 
-    /// Runs `future` on the current thread's executor. The output is discarded:
-    /// no caller awaits a handle.
-    pub(crate) fn spawn<F>(future: F) -> JoinHandle<F::Output>
-    where
-        F: Future + 'static,
-    {
-        let (abort, registration) = AbortHandle::new_pair();
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = Abortable::new(future, registration).await;
-        });
-        JoinHandle {
-            abort,
-            _output: std::marker::PhantomData,
+        #[cfg(feature = "reqwest")]
+        pub(crate) fn ambient() -> Self {
+            Self
         }
-    }
 
-    /// Waits for `duration` on a JavaScript timer.
-    pub(crate) async fn sleep(duration: Duration) {
-        gloo_timers::future::sleep(duration).await;
-    }
+        pub(crate) fn spawn<F>(&self, future: F) -> Task
+        where
+            F: Future<Output = ()> + 'static,
+        {
+            let (abort, registration) = AbortHandle::new_pair();
+            wasm_bindgen_futures::spawn_local(async move {
+                let _ = Abortable::new(future, registration).await;
+            });
+            abort
+        }
 
-    /// `future` did not finish within the timeout.
-    #[derive(Debug)]
-    pub(crate) struct Elapsed;
+        pub(crate) fn now(&self) -> Instant {
+            Instant::now()
+        }
 
-    /// Resolves to `future`'s output, or to `Elapsed` once `duration` passes first.
-    pub(crate) async fn timeout<F: Future>(
-        duration: Duration,
-        future: F,
-    ) -> Result<F::Output, Elapsed> {
-        let future = std::pin::pin!(future);
-        let timer = std::pin::pin!(sleep(duration));
-        match select(future, timer).await {
-            Either::Left((output, _)) => Ok(output),
-            Either::Right(((), _)) => Err(Elapsed),
+        pub(crate) async fn sleep(&self, duration: Duration) {
+            gloo_timers::future::sleep(duration).await;
+        }
+
+        pub(crate) async fn timeout<F: Future>(
+            &self,
+            duration: Duration,
+            future: F,
+        ) -> Result<F::Output, Elapsed> {
+            let future = std::pin::pin!(future);
+            let timer = std::pin::pin!(self.sleep(duration));
+            match select(future, timer).await {
+                Either::Left((output, _)) => Ok(output),
+                Either::Right(((), _)) => Err(Elapsed),
+            }
         }
     }
 }

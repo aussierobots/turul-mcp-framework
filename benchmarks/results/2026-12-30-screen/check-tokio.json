@@ -1,0 +1,42 @@
+{
+  "environment": {
+    "date": "2026-12-30T03:46:40+00:00",
+    "revision": "dd78d387c61fe323524899cd42ed561bf3c03a70",
+    "uncommitted": false,
+    "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+    "oha": "oha 1.17.0",
+    "kernel": "7.0.0-2018-nvidia-bos",
+    "processor": "AMD Ryzen 9 9900X 12-Core Processor",
+    "governor": "performance",
+    "backend": "tokio",
+    "tuned": false,
+    "server_cpus": "0-3",
+    "load_cpus": "6-11,18-23",
+    "server_workers": 4,
+    "warm_s": 4.0,
+    "measure_s": 8.0,
+    "runs": 10,
+    "load_average_before": [
+      1.27685546875,
+      1.2314453125,
+      1.59716796875
+    ],
+    "sha256": {
+      "bench-server": "d7e577cdc73aa520bfd815499418f7a9c00b6cef5c735b35baa5450d36ff59f1",
+      "bench-load": "7f745d81e0b280780e4dd0c0e6f65d88c5aee56038ea1cb4fe196c2f149c7010"
+    }
+  },
+  "replies_checked": {
+    "discover": 200,
+    "tools-list": 200,
+    "tools-call": 200,
+    "tools-call-io": 200,
+    "tools-call-compute": 200,
+    "tasks-get": 200,
+    "tools-call-stream": 200,
+    "task-create": 200,
+    "resources-read": 200,
+    "prompts-get": 200,
+    "completion": 200
+  }
+}

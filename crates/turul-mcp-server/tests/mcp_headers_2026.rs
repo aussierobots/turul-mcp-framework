@@ -13,6 +13,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -32,7 +34,7 @@ impl EchoTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("headers-2026-test")
@@ -40,13 +42,10 @@ async fn start_server() -> String {
         .tool(EchoTool::default())
         .with_resources()
         .with_prompts()
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -93,7 +92,7 @@ async fn assert_header_mismatch(resp: reqwest::Response, case: &str) {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn fully_headed_request_succeeds() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -113,7 +112,7 @@ async fn fully_headed_request_succeeds() {
     assert!(body["result"].is_object(), "expected a result, got {body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn missing_protocol_version_header_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -130,7 +129,7 @@ async fn missing_protocol_version_header_is_rejected() {
     assert_header_mismatch(resp, "missing MCP-Protocol-Version").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn missing_mcp_method_header_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -147,7 +146,7 @@ async fn missing_mcp_method_header_is_rejected() {
     assert_header_mismatch(resp, "missing Mcp-Method").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mismatched_mcp_method_header_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -165,7 +164,7 @@ async fn mismatched_mcp_method_header_is_rejected() {
     assert_header_mismatch(resp, "Mcp-Method header/body mismatch").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn missing_mcp_name_on_tools_call_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -182,7 +181,7 @@ async fn missing_mcp_name_on_tools_call_is_rejected() {
     assert_header_mismatch(resp, "missing Mcp-Name on tools/call").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mismatched_mcp_name_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -204,7 +203,7 @@ async fn mismatched_mcp_name_is_rejected() {
 /// `Mcp-Name` before comparing it to the body value.
 /// `=?base64?IHBhZGRlZCA=?=` is the spec's own encoding example for
 /// `" padded "`.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn base64_encoded_mcp_name_decodes_and_matches() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -229,7 +228,7 @@ async fn base64_encoded_mcp_name_decodes_and_matches() {
 /// An encoded `Mcp-Name` that decodes to a value different from the body
 /// must still be rejected as a HeaderMismatch — decoding must not weaken the
 /// comparison into an always-pass.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn base64_encoded_mcp_name_mismatch_is_rejected() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -248,7 +247,7 @@ async fn base64_encoded_mcp_name_mismatch_is_rejected() {
     assert_header_mismatch(resp, "decoded Mcp-Name does not match body value").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resources_read_requires_uri_as_mcp_name() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -292,7 +291,7 @@ async fn resources_read_requires_uri_as_mcp_name() {
     assert_header_mismatch(resp, "Mcp-Name/uri mismatch on resources/read").await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn methods_without_name_need_no_mcp_name() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -312,7 +311,7 @@ async fn methods_without_name_need_no_mcp_name() {
     assert_eq!(resp.status(), 200, "tools/list requires no Mcp-Name header");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn notifications_also_require_mcp_method() {
     let url = start_server().await;
     let client = reqwest::Client::new();
@@ -357,7 +356,7 @@ async fn notifications_also_require_mcp_method() {
 /// returns to an initialize request, on any transport." A true legacy client
 /// sends `initialize` with NO version header — the missing-header rejection
 /// may be its only diagnostic, so it must carry `error.data.supported`.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn headerless_initialize_rejection_names_supported_versions() {
     let url = start_server().await;
     let client = reqwest::Client::new();

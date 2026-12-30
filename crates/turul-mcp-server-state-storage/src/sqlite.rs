@@ -39,6 +39,10 @@ pub struct SqliteServerStateStorage {
 impl SqliteServerStateStorage {
     /// Creates a new SQLite server state storage from config.
     pub async fn new(config: SqliteServerStateConfig) -> Result<Self, ServerStateError> {
+        if let Some(why) = crate::needs_tokio("SqliteServerStateStorage") {
+            return Err(ServerStateError::ConfigError(why));
+        }
+
         info!(
             "Initializing SQLite server state storage: {}",
             config.database_url

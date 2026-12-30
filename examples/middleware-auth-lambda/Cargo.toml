@@ -11,6 +11,7 @@ name = "middleware-auth-lambda"
 path = "src/main.rs"
 
 [dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 # Lambda runtime
 lambda_http = { workspace = true }
 lambda_runtime = { workspace = true }

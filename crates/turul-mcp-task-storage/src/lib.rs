@@ -83,6 +83,15 @@ pub mod postgres;
 pub mod sqlite;
 
 // Parity test suite (shared across all backends)
+
+/// Why `store` cannot be used here: it needs a Tokio runtime and there is none.
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "dynamodb"))]
+fn needs_tokio(store: &str) -> Option<String> {
+    tokio::runtime::Handle::try_current()
+        .is_err()
+        .then(|| format!("{store} needs the Tokio backend (turul-rt-tokio)"))
+}
+
 #[cfg(test)]
 pub(crate) mod parity_tests;
 

@@ -69,7 +69,16 @@ gate_default() {
     cargo test -p turul-mcp-client --test unknown_method_404_is_not_session_recovery
   run "MCP Apps client (opt-in ext-apps feature)" cargo test -p turul-mcp-client --features ext-apps --test ext_apps_client_2026
   run "2026 client example (pairs with minimal-server)" cargo build -p streamable-http-client
+  run "benchmark harness clippy" cargo clippy -p turul-mcp-bench --bins -- -D warnings
   run "client-using examples (not in default-members)" cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
+  run "server wire suites on the turul-rt native backend" env TURUL_TEST_BACKEND=native \
+    cargo test -p turul-mcp-server --features ext-tasks,dynamic-tools,ext-skills,ext-server-card --tests
+  for store in session task server-state; do
+    run "$store stores refuse a backend other than Tokio" \
+      cargo test -p "turul-mcp-$store-storage" --features sqlite,postgres,dynamodb --test needs_tokio
+  done
+  run "client credentials refuse a backend other than Tokio" \
+    cargo test -p turul-mcp-client --features oauth-client-credentials --test needs_tokio
   run "Tasks extension (SEP-2663, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
   run "Skills extension (SEP-2640, opt-in feature)" cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-skills --test ext_skills_2026
   run "Skills extension client (SEP-2640, opt-in feature)" cargo test -p turul-mcp-client --features ext-skills --test ext_skills_client_2026
@@ -102,10 +111,10 @@ gate_opt_in_2025() {
   # Tests, not builds. These two feature sets select different #[cfg] dispatch
   # arms from the bilingual default, so compiling them proved nothing about the
   # code a single-spec consumer actually runs.
-  run "client 2025-11-25-only"   cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2025-11-25-only
-  run "client 2026-07-28-only"   cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2026-07-28-only
-  run "client http-only 2025-11-25" cargo build -p turul-mcp-client --no-default-features --features http,client-2025-11-25-only
-  run "client http-only 2026-07-28" cargo build -p turul-mcp-client --no-default-features --features http,client-2026-07-28-only
+  run "client 2025-11-25-only"   cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2025-11-25-only,reqwest
+  run "client 2026-07-28-only"   cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2026-07-28-only,reqwest
+  run "client without reqwest 2025-11-25" cargo clippy -p turul-mcp-client --no-default-features --features http,client-2025-11-25-only -- -D warnings
+  run "client without reqwest 2026-07-28" cargo clippy -p turul-mcp-client --no-default-features --features http,client-2026-07-28-only -- -D warnings
   run "client-initialise-server" cargo build  -p client-initialise-server --no-default-features
   # Building that server proved nothing about the client talking to it. This
   # drives turul-mcp-client at an in-process REAL 2025-11-25 server: discover
@@ -191,6 +200,7 @@ PUBLISHED_DOC_CRATES="-p turul-http-mcp-server@0.4 -p turul-mcp-aws-lambda@0.4 -
 gate_docs() {
   echo "=== rustdoc (deny warnings) ==="
   if RUSTDOCFLAGS="-D warnings" cargo doc --no-deps; then echo "  PASS"; else echo "  FAIL"; fail=1; fi
+  run "no public item names a tokio, hyper or reqwest type" ./scripts/check-public-api-types.py
   # The derive doctests gated to the opt-in lane are `rust,ignore` under the
   # default build, so the run above never type-checks them.
   # Every public item of every published default-lane crate is documented.
@@ -281,13 +291,15 @@ gate_conformance() {
 # wasm-bindgen-test-runner at the wasm-bindgen version in Cargo.lock
 # (override the binary with WASM_BINDGEN_TEST_RUNNER, the driver with GECKODRIVER).
 gate_wasm() {
-  local wasm=(--target wasm32-unknown-unknown -p turul-mcp-client --no-default-features --features http,client-2026-07-28-only)
+  local wasm=(--target wasm32-unknown-unknown -p turul-mcp-client --no-default-features --features http,client-2026-07-28-only,reqwest)
   local runner="${WASM_BINDGEN_TEST_RUNNER:-$(command -v wasm-bindgen-test-runner)}"
   local locked
   locked=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[^0-9.]/, ""); print; exit}' Cargo.lock)
   run "wasm-bindgen-test-runner matches Cargo.lock wasm-bindgen $locked" \
     bash -c "[ -x '$runner' ] && '$runner' --version | grep -qx 'wasm-bindgen-test-runner $locked'"
-  run "wasm32 check (http, client-2026-07-28-only)" cargo check "${wasm[@]}"
+  run "wasm32 check (http, client-2026-07-28-only, reqwest)" cargo check "${wasm[@]}"
+  run "wasm32 without reqwest, for an application's own client" cargo clippy --target wasm32-unknown-unknown \
+    -p turul-mcp-client --no-default-features --features http,client-2026-07-28-only --lib -- -D warnings
   run "wasm32 refuses the default feature set with its own message" bash -c \
     "cargo check --target wasm32-unknown-unknown -p turul-mcp-client 2>&1 | grep -q 'only the 2026-07-28 lane is supported'"
   run "wasm32 refuses oauth-client-credentials with its own message" bash -c \

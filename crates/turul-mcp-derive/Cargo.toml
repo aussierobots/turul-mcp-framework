@@ -29,6 +29,7 @@ toml.workspace = true
 
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 # The doc examples and src/tests use these; the macro itself does not.
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

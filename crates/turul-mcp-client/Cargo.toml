@@ -47,7 +47,12 @@ futures = { workspace = true }
 async-trait = { workspace = true }
 
 # HTTP client
-reqwest = { workspace = true, features = ["json", "stream", "http2"] }
+reqwest = { workspace = true, features = ["json", "stream", "http2"], optional = true }
+# The client trait an application passes to `McpClientBuilder::http_client`.
+turul-http = { workspace = true }
+http-body = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
 
 # JSON handling
 serde = { workspace = true }
@@ -65,7 +70,8 @@ tracing = { workspace = true }
 # Native: every line as before, moved into a target table.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true, features = ["full"] }
-hyper = { workspace = true }
+# The runtime whose tasks and timers the client uses when one is current.
+turul-rt-core = { workspace = true }
 tokio-util = { workspace = true, features = ["codec"], optional = true }
 # Client assertion signing (oauth-client-credentials).
 jsonwebtoken = { workspace = true, optional = true }
@@ -80,9 +86,15 @@ web-time = "1.1"
 wasm-bindgen-futures = "0.4"
 gloo-timers = { version = "0.3", features = ["futures"] }
 getrandom = { workspace = true, features = ["wasm_js"] }
+# A browser's HTTP client is not `Send`; this carries it in types that are.
+send_wrapper = "0.6"
 
 [features]
-default = ["http", "sse", "client-bilingual", "aws_lc_rs"]
+default = ["http", "sse", "client-bilingual", "aws_lc_rs", "reqwest"]
+# Carries the HTTP transport unless the application passes its own client to
+# `McpClientBuilder::http_client`. The 2024-11-05 SSE transport and OAuth client
+# credentials use it.
+reqwest = ["dep:reqwest"]
 # Crypto backend for oauth-client-credentials signing. `?` forwards only when
 # that feature already enabled jsonwebtoken, so choosing a backend never turns
 # OAuth on. RustCrypto needs default-features = false.
@@ -106,7 +118,7 @@ ext-apps = ["dep:turul-mcp-ext-apps"]
 # 2026-07-28 connections only; off by default per SEP-2133.
 ext-skills = ["dep:turul-mcp-ext-skills", "dep:base64"]
 # OAuth Client Credentials extension (io.modelcontextprotocol/oauth-client-credentials): the HTTP transport obtains machine-to-machine tokens itself. Off by default.
-oauth-client-credentials = ["dep:jsonwebtoken"]
+oauth-client-credentials = ["dep:jsonwebtoken", "reqwest"]
 # Narrowing: each speaks exactly ONE wire spec. Requires --no-default-features
 # (otherwise client-bilingual is also active and the mutex fires). The frozen
 # 2025-11-25 protocol crate is always linked as the shared type vocabulary;
@@ -115,6 +127,12 @@ client-2025-11-25-only = []
 client-2026-07-28-only = ["dep:turul-mcp-protocol-2026-07-28", "dep:turul-mcp-schema-validation"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+turul-rt = { workspace = true, features = ["native", "tokio"] }
+turul-rt-tokio.workspace = true
+turul-rt-native.workspace = true
+turul-http = { workspace = true, features = ["hyper", "tls"] }
+futures-rustls = { version = "0.26", default-features = false, features = ["aws-lc-rs", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "aws_lc_rs"] }
 regex = { workspace = true }
 tokio-test.workspace = true
 wiremock.workspace = true

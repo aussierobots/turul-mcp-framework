@@ -8,6 +8,7 @@ publish = false
 default-run = "ext-skills-server"
 
 [dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 turul-mcp-server = { workspace = true, features = ["ext-skills"] }
 turul-mcp-ext-skills.workspace = true
 turul-mcp-client = { workspace = true, features = ["ext-skills"] }

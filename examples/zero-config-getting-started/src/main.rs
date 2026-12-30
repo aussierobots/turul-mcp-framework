@@ -129,7 +129,7 @@ impl EnhancedCalculator {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
 
@@ -158,7 +158,6 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }) // Framework → tools/call
         .tool(StructCalculator { a: 0.0, b: 0.0 }) // Framework → tools/call
         .tool(EnhancedCalculator { x: 0.0, y: 0.0 }) // Explicit output type + custom field → tools/call
-        .bind_address("127.0.0.1:8641".parse()?)
         .sse(true) // Enable SSE for real-time MCP notifications
         .build()?;
 
@@ -189,5 +188,8 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     );
     println!();
 
-    Ok(server.run().await?)
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

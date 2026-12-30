@@ -51,10 +51,11 @@ let server = McpServer::builder()
     .name("calculator-server")
     .version("1.0.0")
     .tool_fn(calculator)  // Framework knows the function name!
-    .bind_address("127.0.0.1:8641".parse()?)  // Default port
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### SessionContext Integration
@@ -583,10 +584,11 @@ let server = McpServer::builder()
     .name("prompt-server")
     .version("1.0.0")
     .prompt(CodeReviewPrompt::default())
-    .bind_address("127.0.0.1:8641".parse()?)  // Default port
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### Default vs Custom Render
@@ -740,10 +742,11 @@ let server = McpServer::builder()
     .resource_fn(get_config)       // Static resource
     .resource_fn(get_user_profile) // Template: file:///users/{user_id}.json
     .resource_fn(get_log_entries)  // Template with params
-    .bind_address("127.0.0.1:8641".parse()?)  // Default port
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### Template Variable Extraction
@@ -832,10 +835,11 @@ let server = McpServer::builder()
     .name("config-server")
     .version("1.0.0")
     .resource_fn(create_config_resource)  // Uses constructor function
-    .bind_address("127.0.0.1:8641".parse()?)  // Default port
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### Comparison: Macro vs Manual Implementation

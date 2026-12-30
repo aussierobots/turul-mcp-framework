@@ -15,7 +15,7 @@ MCP client library with multi-transport support. Bilingual by default: it negoti
 - ✅ **Bilingual Protocol** - Default build negotiates per connection: MCP 2026-07-28 stateless core or 2025-11-25
 - ✅ **Session Management** - Automatic session handling with recovery
 - ✅ **Streaming Support** - Real-time event streaming and progress tracking
-- ✅ **Async/Await** - Built on Tokio for high performance
+- ✅ **Async/Await** - reqwest on Tokio by default, or your own [turul-http](https://github.com/aussierobots/turul-http) client
 - ✅ **Error Recovery** - Comprehensive error types and retry mechanisms
 - ✅ **wasm32** - Builds for `wasm32-unknown-unknown` (browser or Node) on the 2026-07-28 HTTP lane
 
@@ -43,7 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Build client
     let client = McpClientBuilder::new()
         .with_transport(Box::new(transport))
-        .build();
+        .build()?;
 
     // Connect and initialize
     client.connect().await?;
@@ -77,8 +77,26 @@ let transport = HttpTransport::new("http://localhost:8080/mcp")?;
 
 let client = McpClientBuilder::new()
     .with_transport(Box::new(transport))
-    .build();
+    .build()?;
 ```
+
+### Your own HTTP client
+
+`McpClientBuilder::http_client` takes any `turul_http::HttpClient`, on either turul-rt
+backend or wasm32. Your application builds it, and with it the connector, TLS roots,
+crypto provider and limits. Off wasm32, call `build()` inside a turul-rt runtime.
+
+```rust
+let client = McpClientBuilder::new()
+    .with_url("https://mcp.example.com/mcp")?
+    .http_client(std::sync::Arc::new(your_client))
+    .build()?;
+```
+
+A redirect is returned as an error and proxy variables are not used. HTTP/2, proxies,
+redirects, OAuth client credentials and the SSE transport use reqwest, the `reqwest`
+feature, which is on by default. With `default-features = false`, add `reqwest` or pass
+your own client.
 
 ### SSE Transport (HTTP+SSE, deprecated — SEP-2596)
 
@@ -95,7 +113,7 @@ let transport = SseTransport::new("http://localhost:8080/mcp")?;
 
 let client = McpClientBuilder::new()
     .with_transport(Box::new(transport))
-    .build();
+    .build()?;
 ```
 
 ### WebAssembly (wasm32-unknown-unknown)
@@ -105,12 +123,14 @@ Node) and speaks the MCP 2026-07-28 stateless HTTP lane ([ADR-040](https://githu
 
 ```toml
 [dependencies]
-turul-mcp-client = { version = "0.4.21", default-features = false, features = ["http", "client-2026-07-28-only"] }
+turul-mcp-client = { version = "0.4.21", default-features = false, features = ["http", "client-2026-07-28-only", "reqwest"] }
 ```
 
 The API is the same as on native. Run it on wasm-bindgen's executor, for
 example with `wasm_bindgen_futures::spawn_local`. On wasm32:
 
+- `reqwest` is the browser's `fetch`. Leave it out to pass `http_client` a
+  `turul_http::fetch::FetchClient` or your own.
 - futures are not `Send`. A custom `Transport` implementation uses
   `#[cfg_attr(target_arch = "wasm32", async_trait(?Send))]`.
 - each request has a 30 s timeout. No `User-Agent` is sent, and the host owns
@@ -167,7 +187,7 @@ let config = ClientConfig {
 let client = McpClientBuilder::new()
     .with_config(config)
     .with_url("http://localhost:8080/mcp")?
-    .build();
+    .build()?;
 ```
 
 ### Using URL Builder
@@ -175,7 +195,7 @@ let client = McpClientBuilder::new()
 ```rust
 let client = McpClientBuilder::new()
     .with_url("http://localhost:8080/mcp")?  // Automatically detects transport type
-    .build();
+    .build()?;
 ```
 
 ## Session Management
@@ -341,11 +361,8 @@ let cancelled = client.cancel_task(&task.task_id).await?;
 ### Stream Handler
 
 ```rust
-// Access the stream handler for server events
-let stream_handler = client.stream_handler().await;
-
-// The stream handler processes server-sent events automatically
-// This is primarily for internal use and advanced scenarios
+// Register callbacks for what the server sends
+client.stream_handler().await.on_notification(|message| println!("{message}"));
 ```
 
 ## Protocol Headers
@@ -433,7 +450,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let client = McpClientBuilder::new()
         .with_transport(Box::new(transport))
         .with_config(config)
-        .build();
+        .build()?;
     
     // Connect
     info!("Connecting to MCP server...");
@@ -549,7 +566,7 @@ let client = McpClientBuilder::new()
         ClientCredentials::client_secret("https://auth.example.com", "my-client", secret)
             .with_scope("mcp:read"),
     )
-    .build();
+    .build()?;
 ```
 
 `ClientCredentials::private_key_jwt` authenticates with a signed JWT instead

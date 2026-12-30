@@ -189,6 +189,7 @@ The protocol types integrate seamlessly with `turul-mcp-server` to build a compl
 [dependencies]
 turul-mcp-protocol = "0.4"
 turul-mcp-server = "0.4"
+turul-rt = { version = "0.3", features = ["tokio"] }
 turul-mcp-derive = "0.4"
 tokio = { version = "1.0", features = ["full"] }
 ```
@@ -204,18 +205,18 @@ async fn my_tool(#[param(description = "A message to echo")] message: String) ->
     Ok(format!("You said: {}", message))
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("My MCP Server")
         .version("1.0.0")
         .tool_fn(my_tool)
-        .bind_address("127.0.0.1:8080".parse()?)
         .build()?;
 
     println!("Server listening on http://127.0.0.1:8080");
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 

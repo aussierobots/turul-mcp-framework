@@ -30,6 +30,7 @@ Add this to your `Cargo.toml`:
 turul-mcp-aws-lambda = "0.4"
 turul-mcp-derive = "0.4"
 lambda_http = "0.17"
+turul-rt = { version = "0.3", features = ["tokio"] }  # 2026-07-28 runs inside it
 tokio = { version = "1.0", features = ["macros"] }
 ```
 
@@ -54,7 +55,7 @@ impl EchoTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Initialize tracing with RUST_LOG environment variable
     tracing_subscriber::fmt()
@@ -102,7 +103,7 @@ turul-mcp-aws-lambda = { version = "0.4", features = ["streaming"] }
 use turul_mcp_aws_lambda::LambdaMcpServerBuilder;
 // ... same tool definition ...
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), lambda_http::Error> {
     // ... same server setup ...
 

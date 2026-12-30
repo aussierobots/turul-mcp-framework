@@ -89,7 +89,8 @@ async fn test_single_server(server: &ServerTest) -> Result<()> {
     let client = McpClientBuilder::new()
         .with_url(&server_url)
         .map_err(|e| anyhow!("Invalid server URL: {e}"))?
-        .build();
+        .build()
+        .unwrap();
 
     // Test 1: Connection and initialization
     client
@@ -169,7 +170,8 @@ async fn test_client_error_handling() -> Result<()> {
             },
             ..Default::default()
         })
-        .build();
+        .build()
+        .unwrap();
 
     match client.connect().await {
         Ok(_) => Err(anyhow!(

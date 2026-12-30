@@ -406,6 +406,52 @@ mod tests {
         sign(&claims(scope), Algorithm::RS256, &RSA_KEY.0)
     }
 
+    /// Keys fetched over turul-http, on the native backend, where reqwest cannot run.
+    #[turul_rt::test(runtime = turul_rt_native::Runtime)]
+    async fn a_token_validates_with_keys_fetched_on_the_native_backend() {
+        // The mock server is Tokio's, so it lives on a runtime of its own.
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let server = tokio.block_on(jwks_server());
+        let transport =
+            turul_jwt_validator::TurulHttpTransport::new(turul_rt::net::Net::current().unwrap())
+                .unwrap()
+                .allow_loopback_http();
+
+        let validator = crate::jwt::hardened_validator_with_transport(
+            &format!("{}/jwks.json", server.uri()),
+            TEST_AUDIENCE,
+            transport,
+        )
+        .unwrap()
+        .with_issuer(TEST_ISSUER);
+
+        let claims = validator.validate(&mint_token(Some("mcp:read"))).await;
+        assert_eq!(claims.expect("a valid token").sub, "user-1");
+    }
+
+    /// The URI rule holds whatever carries the fetch.
+    #[turul_rt::test(runtime = turul_rt_native::Runtime)]
+    async fn a_plaintext_jwks_uri_is_refused_with_any_transport() {
+        let transport =
+            turul_jwt_validator::TurulHttpTransport::new(turul_rt::net::Net::current().unwrap())
+                .unwrap();
+
+        let built = crate::jwt::hardened_validator_with_transport(
+            "http://auth.example.com/jwks.json",
+            TEST_AUDIENCE,
+            transport,
+        );
+
+        assert!(matches!(
+            built,
+            Err(crate::error::OAuthError::InvalidConfiguration(_))
+        ));
+    }
+
     // ---- access-token validation (OAuth 2.1 §5.2, RFC 8707 §2) ----
     //
     // These assert through the middleware — the path a real request takes —

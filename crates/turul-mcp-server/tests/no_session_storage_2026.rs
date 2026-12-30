@@ -9,6 +9,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 #[path = "../../turul-mcp-session-storage/tests/support/recording_storage.rs"]
 mod recording_storage;
@@ -22,8 +24,8 @@ use recording_storage::RecordingStorage;
 use serde_json::{Value, json};
 use turul_mcp_derive::McpTool;
 use turul_mcp_server::McpHandler;
+use turul_mcp_server::RunningMcpServer;
 use turul_mcp_server::prelude::*;
-use turul_mcp_server::turul_http_mcp_server::HttpMcpServer;
 use turul_mcp_server::turul_http_mcp_server::middleware::{
     DispatcherResult, McpMiddleware, MiddlewareError, RequestContext, SessionInjection,
 };
@@ -153,7 +155,8 @@ impl OverlapTool {
             .set_typed_state("who", self.value.clone())
             .await
             .map_err(|e| McpError::tool_execution(&e.to_string()))?;
-        tokio::time::timeout(WAIT, OVERLAP.wait())
+        turul_rt::RuntimeHandle::current()
+            .timeout(WAIT, OVERLAP.wait())
             .await
             .map_err(|_| McpError::tool_execution("the other request never arrived"))?;
         let read: Option<String> = session.get_typed_state("who").await;
@@ -269,16 +272,7 @@ impl McpResource for Note {
     }
 }
 
-fn build_server(listener: std::net::TcpListener, storage: Arc<RecordingStorage>) -> McpServer {
-    server_builder(listener, storage)
-        .build()
-        .expect("build 2026 server")
-}
-
-fn server_builder(
-    listener: std::net::TcpListener,
-    storage: Arc<RecordingStorage>,
-) -> turul_mcp_server::McpServerBuilder {
+fn server_builder(storage: Arc<RecordingStorage>) -> turul_mcp_server::McpServerBuilder {
     let builder = McpServer::builder()
         .name("no-session-storage-test")
         .version("0.4.0")
@@ -293,8 +287,7 @@ fn server_builder(
         .tool(OverlapTool::default())
         .tool(WorkerTool::default())
         .tool(EmitTool::default())
-        .resource(Note)
-        .listener(listener);
+        .resource(Note);
     #[cfg(feature = "dynamic-tools")]
     let builder = builder.tool_change_mode(turul_mcp_server::ToolChangeMode::Dynamic);
     builder
@@ -303,35 +296,30 @@ fn server_builder(
 struct Fixture {
     url: String,
     storage: Arc<RecordingStorage>,
-    server: Arc<McpServer>,
-}
-
-/// Returns once the server has answered a request.
-async fn wait_until_serving(url: &str) {
-    let deadline = tokio::time::Instant::now() + WAIT;
-    while reqwest::Client::new().get(url).send().await.is_err() {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "server did not start"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    sessions: Arc<turul_mcp_server::session::SessionManager>,
+    #[cfg(feature = "dynamic-tools")]
+    registry: Arc<turul_mcp_server::ToolRegistry>,
+    running: RunningMcpServer,
 }
 
 async fn start() -> Fixture {
-    let (listener, port) = common::bind_ephemeral();
     let storage = Arc::new(RecordingStorage::default());
-    let server = Arc::new(build_server(listener, storage.clone()));
-    let running = Arc::clone(&server);
-    tokio::spawn(async move {
-        running.run().await.expect("server run");
-    });
-    let url = format!("http://127.0.0.1:{port}/mcp");
-    wait_until_serving(&url).await;
+    start_built(server_builder(storage.clone()), storage).await
+}
+
+async fn start_built(
+    builder: turul_mcp_server::McpServerBuilder,
+    storage: Arc<RecordingStorage>,
+) -> Fixture {
+    let (listener, port) = common::bind().await;
+    let server = builder.build().expect("build 2026 server");
     Fixture {
-        url,
+        url: format!("http://127.0.0.1:{port}/mcp"),
         storage,
-        server,
+        sessions: server.transport_parts().session_manager,
+        #[cfg(feature = "dynamic-tools")]
+        registry: server.tool_registry().expect("dynamic registry").clone(),
+        running: server.serve(listener).await.expect("serve"),
     }
 }
 
@@ -540,14 +528,14 @@ fn resource_change() -> turul_mcp_server::SessionEvent {
 /// one. The window also spans the one-second `SessionManager` interval; the
 /// HTTP server's own loop has a fixed 60 s interval and is covered by its
 /// first tick.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn startup_calls_no_storage() {
     let fixture = start().await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert_no_calls(&fixture.storage, "startup and one cleanup interval");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn requests_call_no_storage() {
     let fixture = start().await;
     for method in ["server/discover", "tools/list"] {
@@ -567,7 +555,7 @@ async fn requests_call_no_storage() {
     assert_no_calls(&fixture.storage, "requests");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_notification_calls_no_storage() {
     let fixture = start().await;
     let response = post(
@@ -586,7 +574,7 @@ async fn a_notification_calls_no_storage() {
     assert_no_calls(&fixture.storage, "a notification");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn get_and_delete_call_no_storage() {
     let fixture = start().await;
     let client = reqwest::Client::new();
@@ -604,28 +592,9 @@ async fn get_and_delete_call_no_storage() {
     assert_no_calls(&fixture.storage, "GET and DELETE");
 }
 
-#[tokio::test]
-async fn statistics_report_nothing_stored() {
-    let (listener, port) = common::bind_ephemeral();
-    let storage = Arc::new(RecordingStorage::default());
-    let server = build_server(listener, storage.clone());
-    let (http, task): (HttpMcpServer, _) = server.run_with_sse_access().await.expect("run");
-    let url = format!("http://127.0.0.1:{port}/mcp");
-    wait_until_serving(&url).await;
-    call_tool_json(&url, "state", json!({}), meta()).await;
-
-    let stats = http.get_stats().await;
-    assert_eq!((stats.sessions, stats.events), (0, 0));
-    let streams = http.get_stream_manager().get_stats().await;
-    assert_eq!((streams.total_sessions, streams.total_events), (0, 0));
-
-    assert_no_calls(&storage, "run_with_sse_access and statistics");
-    task.abort();
-}
-
 // ---- identity and request state ----
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn each_request_has_its_own_unsent_identity() {
     let fixture = start().await;
     let mut ids = Vec::new();
@@ -649,7 +618,7 @@ async fn each_request_has_its_own_unsent_identity() {
 
 /// What middleware wrote reaches the tool, with injection winning; what a tool
 /// leaves behind is gone for the next request, JSON or SSE.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn request_state_does_not_carry_to_the_next_request() {
     let fixture = start().await;
     for attempt in 1..=2 {
@@ -689,7 +658,7 @@ async fn request_state_does_not_carry_to_the_next_request() {
     assert_no_calls(&fixture.storage, "request state");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn concurrent_requests_have_separate_state() {
     let fixture = start().await;
     let (first, second) = tokio::join!(
@@ -703,7 +672,7 @@ async fn concurrent_requests_have_separate_state() {
 
 /// A client naming the bridge key, in `_meta` or beside `name`, changes
 /// nothing. As a tool argument it is refused like any undeclared argument.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn middleware_state_cannot_be_forged() {
     let fixture = start().await;
     let mut hostile = meta();
@@ -736,7 +705,7 @@ async fn middleware_state_cannot_be_forged() {
 
 // ---- delivery ----
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn progress_and_logs_reach_the_request_stream() {
     let fixture = start().await;
     let mut request_meta = streaming_meta();
@@ -761,18 +730,15 @@ async fn progress_and_logs_reach_the_request_stream() {
     assert_no_calls(&fixture.storage, "progress and logging");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_disconnected_listener_is_removed_without_a_broadcast() {
-    let (listener, port) = common::bind_ephemeral();
-    let storage = Arc::new(RecordingStorage::default());
-    let server = build_server(listener, storage.clone());
-    let (http, task) = server.run_with_sse_access().await.expect("run");
-    let url = format!("http://127.0.0.1:{port}/mcp");
-    wait_until_serving(&url).await;
-    let streams = http.get_stream_manager();
+    let fixture = start().await;
+    let (url, storage) = (&fixture.url, &fixture.storage);
+    let handler = fixture.running.handler();
+    let streams = handler.stream_manager();
 
     for round in 0..3 {
-        let open = listen(&url, "l", json!({"toolsListChanged": true})).await;
+        let open = listen(url, "l", json!({"toolsListChanged": true})).await;
         assert_eq!(streams.get_stats().await.active_broadcasters, 1, "{round}");
         drop(open);
         let deadline = tokio::time::Instant::now() + WAIT;
@@ -784,13 +750,85 @@ async fn a_disconnected_listener_is_removed_without_a_broadcast() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
-    assert_no_calls(&storage, "listen and disconnect");
-    task.abort();
+    assert_no_calls(storage, "listen and disconnect");
+}
+
+/// A subscriber that stops reading and never leaves is released by the user timeout the
+/// application set on its listener. Linux only, as the option is.
+#[cfg(target_os = "linux")]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
+async fn a_subscriber_that_stops_reading_is_released_by_the_listeners_user_timeout() {
+    let options = turul_rt::net::TcpOptions {
+        accept_user_timeout: Some(Duration::from_secs(2)),
+        ..Default::default()
+    };
+    let listener = turul_rt::net::Net::current()
+        .unwrap()
+        .with_tcp(options)
+        .listener()
+        .bind(([127, 0, 0, 1], 0).into())
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local_addr");
+    let server = server_builder(Arc::new(RecordingStorage::default()))
+        .build()
+        .expect("build 2026 server");
+    let sessions = server.transport_parts().session_manager;
+    let running = server.serve(listener).await.expect("serve");
+    let handler = running.handler();
+    let streams = handler.stream_manager();
+
+    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "subscriptions/listen",
+        "params": {"notifications": {"resourcesListChanged": true}, "_meta": meta()}})
+    .to_string();
+    let mut silent = std::net::TcpStream::connect(addr).expect("connect");
+    std::io::Write::write_all(
+        &mut silent,
+        format!(
+            "POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\n\
+             Accept: {BOTH}\r\nMCP-Protocol-Version: 2026-07-28\r\n\
+             Mcp-Method: subscriptions/listen\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .as_bytes(),
+    )
+    .expect("send");
+
+    let registered = |wanted: usize| {
+        let streams = streams.clone();
+        async move {
+            let deadline = tokio::time::Instant::now() + WAIT;
+            while streams.get_stats().await.active_broadcasters != wanted {
+                assert!(
+                    tokio::time::Instant::now() < deadline,
+                    "expected {wanted} listeners"
+                );
+                crate::support::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    };
+    registered(1).await;
+
+    // More than the two sockets hold, and far less than the server's own limits on a
+    // slow reader.
+    let large = turul_mcp_server::SessionEvent::Custom {
+        event_type: "notifications/resources/list_changed".to_string(),
+        data: json!({"jsonrpc": "2.0", "method": "notifications/resources/list_changed",
+                     "params": {"_meta": {"pad": "x".repeat(64 * 1024)}}}),
+    };
+    for _ in 0..16 {
+        sessions
+            .broadcast_event(large.clone())
+            .await
+            .expect("broadcast");
+    }
+    registered(0).await;
+    drop(silent);
 }
 
 // ---- server-wide notifications ----
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcasts_reach_subscribers_only() {
     let fixture = start().await;
     let wanted = json!({"resourcesListChanged": true});
@@ -823,7 +861,7 @@ async fn broadcasts_reach_subscribers_only() {
     assert_no_calls(&fixture.storage, "a broadcast");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcast_event_reaches_subscribers() {
     let fixture = start().await;
     let mut frames = listen(
@@ -832,7 +870,7 @@ async fn broadcast_event_reaches_subscribers() {
         json!({"resourcesListChanged": true}),
     )
     .await;
-    let sessions = fixture.server.transport_parts().session_manager;
+    let sessions = &fixture.sessions;
 
     sessions
         .broadcast_event(resource_change())
@@ -848,72 +886,26 @@ async fn broadcast_event_reaches_subscribers() {
     assert_no_calls(&fixture.storage, "broadcast_event");
 }
 
-/// The other entry point, with GET SSE on and off: that flag governs a stream
-/// 2026-07-28 does not have, not change notifications.
-#[tokio::test]
-async fn broadcast_event_reaches_subscribers_under_run_with_sse_access() {
-    for sse in [true, false] {
-        let (listener, port) = common::bind_ephemeral();
-        let storage = Arc::new(RecordingStorage::default());
-        let server = server_builder(listener, storage.clone())
-            .sse(sse)
-            .build()
-            .expect("build");
-        let (_http, task) = server.run_with_sse_access().await.expect("run");
-        let url = format!("http://127.0.0.1:{port}/mcp");
-        wait_until_serving(&url).await;
-
-        let mut frames = listen(&url, "access", json!({"resourcesListChanged": true})).await;
-        server
-            .transport_parts()
-            .session_manager
-            .broadcast_event(resource_change())
-            .await
-            .expect("broadcast");
-        expect_change(
-            &mut frames,
-            "notifications/resources/list_changed",
-            "access",
-        )
-        .await;
-        assert_no_calls(&storage, "broadcast_event under run_with_sse_access");
-        task.abort();
-    }
-}
-
-/// `run` with GET SSE switched off delivers too.
-#[tokio::test]
+/// The GET SSE flag governs a stream 2026-07-28 does not have, not change notifications.
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcast_event_reaches_subscribers_with_get_sse_off() {
-    let (listener, port) = common::bind_ephemeral();
     let storage = Arc::new(RecordingStorage::default());
-    let server = Arc::new(
-        server_builder(listener, storage.clone())
-            .sse(false)
-            .build()
-            .expect("build"),
-    );
-    let running = Arc::clone(&server);
-    tokio::spawn(async move {
-        running.run().await.expect("server run");
-    });
-    let url = format!("http://127.0.0.1:{port}/mcp");
-    wait_until_serving(&url).await;
+    let fixture = start_built(server_builder(storage.clone()).sse(false), storage).await;
 
-    let mut frames = listen(&url, "off", json!({"resourcesListChanged": true})).await;
-    server
-        .transport_parts()
-        .session_manager
+    let mut frames = listen(&fixture.url, "off", json!({"resourcesListChanged": true})).await;
+    fixture
+        .sessions
         .broadcast_event(resource_change())
         .await
         .expect("broadcast");
     expect_change(&mut frames, "notifications/resources/list_changed", "off").await;
-    assert_no_calls(&storage, "broadcast_event with GET SSE off");
+    assert_no_calls(&fixture.storage, "broadcast_event with GET SSE off");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn broadcast_event_with_no_subscriber_succeeds() {
     let fixture = start().await;
-    let sessions = fixture.server.transport_parts().session_manager;
+    let sessions = &fixture.sessions;
     sessions
         .broadcast_event(resource_change())
         .await
@@ -929,10 +921,10 @@ async fn broadcast_event_with_no_subscriber_succeeds() {
 }
 
 #[cfg(feature = "dynamic-tools")]
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tool_changes_reach_subscribers() {
     let fixture = start().await;
-    let registry = fixture.server.tool_registry().expect("dynamic registry");
+    let registry = &fixture.registry;
     assert!(
         registry
             .deactivate_tool("emit")

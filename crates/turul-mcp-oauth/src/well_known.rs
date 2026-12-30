@@ -4,11 +4,9 @@
 //! well-known path, enabling clients to discover the authorization server.
 
 use async_trait::async_trait;
-use bytes::Bytes;
-use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, StatusCode};
 
-use turul_http_mcp_server::routes::{RouteBody, RouteHandler};
+use turul_http_mcp_server::routes::{RouteBody, RouteHandler, route_body};
 
 use crate::metadata::ProtectedResourceMetadata;
 
@@ -38,11 +36,7 @@ impl RouteHandler for WellKnownOAuthHandler {
             .status(StatusCode::OK)
             .header("Content-Type", "application/json")
             .header("Cache-Control", "public, max-age=3600")
-            .body(
-                Full::new(Bytes::from(self.metadata_json.clone()))
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(self.metadata_json.clone()))
             .unwrap()
     }
 }
@@ -65,11 +59,7 @@ mod tests {
         // Create a dummy request
         let req = Request::builder()
             .uri("/.well-known/oauth-protected-resource")
-            .body(
-                Full::new(Bytes::new())
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(""))
             .unwrap();
 
         let resp = handler.handle(req).await;
@@ -104,11 +94,7 @@ mod tests {
         // Request to path-form endpoint
         let req = Request::builder()
             .uri("/.well-known/oauth-protected-resource/mcp")
-            .body(
-                Full::new(Bytes::new())
-                    .map_err(|never| match never {})
-                    .boxed_unsync(),
-            )
+            .body(route_body(""))
             .unwrap();
 
         let resp = handler.handle(req).await;

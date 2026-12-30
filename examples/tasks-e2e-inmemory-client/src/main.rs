@@ -49,7 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let transport = HttpTransport::new(&args.url)?;
     let client = McpClientBuilder::new()
         .with_transport(Box::new(transport))
-        .build();
+        .build()?;
     client.connect().await?;
 
     // === Test 1: Task-augmented slow_add (success flow) ===

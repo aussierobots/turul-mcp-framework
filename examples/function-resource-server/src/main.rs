@@ -276,7 +276,7 @@ fn create_system_status_resource() -> SystemStatusResource {
     SystemStatusResource
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -293,7 +293,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .resource_fn(create_config_resource)       // Static resource
         .resource_fn(create_user_profile_resource) // Template: file:///users/{user_id}.json
         .resource_fn(create_system_status_resource) // Static with custom scheme
-        .bind_address("127.0.0.1:8008".parse()?)
         .build()?;
 
     println!("🚀 Function Resource server running at: http://127.0.0.1:8008/mcp");
@@ -333,6 +332,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("  📌 .resource_fn(create_config_resource) - Constructor function");
     println!("  📌 Both methods support the same auto-detection features");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8008".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

@@ -73,7 +73,7 @@ fn modern_request(method: &str, params: serde_json::Value) -> lambda_http::Reque
 }
 
 async fn collect(
-    response: lambda_http::Response<UnsyncBoxBody<Bytes, hyper::Error>>,
+    response: lambda_http::Response<UnsyncBoxBody<Bytes, turul_http::BodyError>>,
 ) -> (http::StatusCode, serde_json::Value) {
     let status = response.status();
     let content_type = response
@@ -99,7 +99,11 @@ async fn collect(
 
 /// T1: a modern `server/discover` request succeeds and names the versions
 /// this build supports.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn discover_returns_supported_versions() {
     let handler = build_handler().await;
     let request = modern_request("server/discover", json!({ "_meta": request_meta() }));
@@ -125,7 +129,11 @@ async fn discover_returns_supported_versions() {
 /// reach it. This asserts the two transports agree that every result carries
 /// `_meta.serverInfo` — the same cross-builder divergence class as the
 /// method-registration parity gap.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn results_carry_server_info_meta_on_the_lambda_path() {
     let handler = build_handler().await;
     let request = modern_request("server/discover", json!({ "_meta": request_meta() }));
@@ -149,7 +157,11 @@ async fn results_carry_server_info_meta_on_the_lambda_path() {
 /// (UnsupportedProtocolVersionError, -32022) rather than a generic failure —
 /// so a modern client retries with a supported version instead of falling
 /// back to a legacy handshake.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn unsupported_protocol_version_returns_recognized_modern_error() {
     let handler = build_handler().await;
     let body = json!({
@@ -190,7 +202,11 @@ async fn unsupported_protocol_version_returns_recognized_modern_error() {
 /// `initialize` gets HeaderMismatch (-32020) naming the versions this build
 /// supports. Per the Versioning page's Backward Compatibility section, this
 /// may be the client's only diagnostic since it has no fall-forward path.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn initialize_with_no_modern_headers_names_supported_versions() {
     let handler = build_handler().await;
     let body = json!({
@@ -236,7 +252,11 @@ async fn initialize_with_no_modern_headers_names_supported_versions() {
 /// no cancelled notification at all on this transport (closing the request's
 /// response stream is the cancellation signal); this test only asserts the
 /// framework does not reject a client that sends one anyway.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn notifications_cancelled_is_accepted_and_ignored() {
     let handler = build_handler().await;
     let body = json!({
@@ -272,7 +292,11 @@ async fn notifications_cancelled_is_accepted_and_ignored() {
 /// `error.data.supported`: the shared 404 branch special-cases it so a
 /// client sending modern headers with a legacy method still gets the
 /// version diagnostic (the Versioning page's Backward Compatibility SHOULD).
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn unregistered_methods_return_404_method_not_found() {
     let handler = build_handler().await;
 

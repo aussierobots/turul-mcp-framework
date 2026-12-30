@@ -14,7 +14,7 @@ use url::Url;
 use crate::error::{McpClientResult, TransportError};
 use crate::transport::{
     ConnectionInfo, EventReceiver, ServerEvent, Transport, TransportCapabilities,
-    TransportStatistics, TransportType,
+    TransportStatistics, TransportType, event_stream,
 };
 
 /// SSE transport for MCP client (HTTP+SSE, protocol 2024-11-05).
@@ -341,6 +341,9 @@ impl Transport for SseTransport {
             "Connecting to SSE endpoints"
         );
 
+        #[cfg(not(target_arch = "wasm32"))]
+        super::require_tokio("the SSE transport, built on reqwest,")?;
+
         // SSE is HTTP-based — no persistent connection to establish here.
         // The SSE stream is opened by `start_event_listener`.
         // Real connectivity is validated by the initialize request that
@@ -585,7 +588,7 @@ impl Transport for SseTransport {
         *self.event_sender.lock() = Some(sender);
 
         info!("SSE event listener started");
-        Ok(receiver)
+        Ok(event_stream(receiver))
     }
 
     fn connection_info(&self) -> ConnectionInfo {

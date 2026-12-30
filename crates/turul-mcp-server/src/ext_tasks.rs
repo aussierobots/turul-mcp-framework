@@ -25,10 +25,21 @@
 //! isolation applies. An operator who needs isolation between
 //! mutually-untrusting callers must configure OAuth.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::task::{Context, Poll, ready};
+use std::time::Duration;
+
+use turul_rt_core::{JoinHandle, ScopeHandle};
 
 use async_trait::async_trait;
+use futures::StreamExt;
+use futures::future::{BoxFuture, FutureExt};
+use futures::stream::FuturesUnordered;
 use serde_json::Value;
 use tracing::{debug, warn};
 use turul_mcp_ext_tasks::v2026_07_28::lifecycle::{
@@ -43,6 +54,7 @@ use turul_mcp_protocol::input_required::InputResponses;
 use turul_mcp_protocol::result_type::ResultType;
 
 use crate::McpResult;
+use crate::classes::{Classes, run_as};
 use crate::handlers::McpHandler;
 use crate::session::SessionContext;
 use crate::tool::McpTool;
@@ -120,6 +132,96 @@ fn owner_from_session(session: &Option<SessionContext>) -> Option<String> {
         .filter(|sub| !sub.is_empty())
 }
 
+/// A task's worker on this instance.
+/// Runs a future where it is awaited, and on `scope` if the caller is dropped before
+/// it finishes. A spawn and a join for every call would cost as much as the call's own
+/// work, and only a caller that leaves needs one. The future must not panic.
+struct FinishIfDropped<T: Send + 'static> {
+    future: Option<BoxFuture<'static, T>>,
+    scope: ScopeHandle,
+}
+
+impl<T: Send + 'static> Future for FinishIfDropped<T> {
+    type Output = T;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
+        let Some(future) = self.future.as_mut() else {
+            return Poll::Pending;
+        };
+        let out = ready!(future.as_mut().poll(cx));
+        self.future = None;
+        Poll::Ready(out)
+    }
+}
+
+impl<T: Send + 'static> Drop for FinishIfDropped<T> {
+    fn drop(&mut self) {
+        if let Some(future) = self.future.take() {
+            drop(self.scope.spawn(async move {
+                future.await;
+            }));
+        }
+    }
+}
+
+struct Worker {
+    handle: JoinHandle<()>,
+    /// Who may read the task.
+    owner: Option<String>,
+    /// Set while the outcome is being written; such a worker is not cancelled.
+    finishing: bool,
+}
+
+/// Whether a refused terminal write leaves nothing to settle: the task is terminal already, or
+/// is gone. Any other error means the store did not take the write.
+fn already_settled(error: &TaskStoreError) -> bool {
+    matches!(
+        error,
+        TaskStoreError::InvalidStatus { .. } | TaskStoreError::NotFound(_)
+    )
+}
+
+/// Held by a worker. A worker that ends, by returning or by panicking, while it is still
+/// recorded has not settled its task, which `shutdown` then does.
+struct Ending {
+    runtime: Arc<ExtTasksRuntime>,
+    task_id: String,
+}
+
+impl Drop for Ending {
+    fn drop(&mut self) {
+        let runtime = &self.runtime;
+        let mut workers = runtime
+            .workers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if workers.remove(&self.task_id).is_some() {
+            let mut unsettled = runtime
+                .unsettled
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            unsettled.push(std::mem::take(&mut self.task_id));
+        }
+    }
+}
+
+/// Counts an admitted creation until its worker is recorded.
+struct Admitted<'a>(&'a AtomicUsize);
+
+impl Drop for Admitted<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// How long cancelled workers have to stop, and how long their tasks then have to be settled.
+const CANCEL_WAIT: Duration = Duration::from_secs(1);
+const SETTLE_WAIT: Duration = Duration::from_secs(5);
+/// How long after the store refused to mark a task `failed` it is asked again.
+const SETTLE_RETRY: Duration = Duration::from_millis(500);
+/// How often `shutdown` looks at the workers that are left.
+const SHUTDOWN_POLL: Duration = Duration::from_millis(50);
+
 /// Runtime pairing the durable [`TaskStore`] with in-process workers.
 ///
 /// Deliberately holds NO channel for input resumption. A parked worker
@@ -129,11 +231,21 @@ fn owner_from_session(session: &Option<SessionContext>) -> Option<String> {
 /// handles, a local fast path for cancel.
 pub struct ExtTasksRuntime {
     store: Arc<dyn TaskStore>,
-    /// Abort handles for cooperative cancel, best-effort and instance-local:
+    /// Running workers, for cooperative cancel, best-effort and instance-local:
     /// a cancel arriving on another instance still flips the stored status,
     /// which the worker observes on its next poll. This only makes the local
     /// case immediate.
-    aborts: Mutex<HashMap<String, tokio::task::AbortHandle>>,
+    workers: Mutex<HashMap<String, Worker>>,
+    /// Tasks whose worker here ended without their outcome being stored.
+    unsettled: Mutex<Vec<String>>,
+    /// Set when the server shuts down; no task is created after.
+    closed: AtomicBool,
+    /// Creations that were admitted and have not recorded their worker yet.
+    creating: AtomicUsize,
+    /// The running server's scope, which owns every creation and every worker.
+    scope: OnceLock<ScopeHandle>,
+    /// The class each tool executes as, given with the scope.
+    classes: OnceLock<Classes>,
 }
 
 impl ExtTasksRuntime {
@@ -141,8 +253,171 @@ impl ExtTasksRuntime {
     pub fn new(store: Arc<dyn TaskStore>) -> Self {
         Self {
             store,
-            aborts: Mutex::new(HashMap::new()),
+            workers: Mutex::new(HashMap::new()),
+            unsettled: Mutex::new(Vec::new()),
+            closed: AtomicBool::new(false),
+            creating: AtomicUsize::new(0),
+            scope: OnceLock::new(),
+            classes: OnceLock::new(),
         }
+    }
+
+    /// Gives the workers the scope they run on. The server that starts calls it once.
+    pub(crate) fn run_on(&self, scope: ScopeHandle, classes: Classes) {
+        let _ = self.classes.set(classes);
+        let _ = self.scope.set(scope);
+    }
+
+    /// Sweeps the store every `interval`, the first time one interval from now.
+    pub(crate) async fn sweep(
+        self: Arc<Self>,
+        policy: turul_mcp_ext_tasks::RetentionPolicy,
+        interval: Duration,
+    ) {
+        loop {
+            crate::rt::sleep(interval).await;
+            match self.store.sweep(chrono::Utc::now(), &policy).await {
+                Ok(report) if report.failed.is_empty() && report.deleted.is_empty() => {}
+                Ok(report) => tracing::info!(
+                    failed = report.failed.len(),
+                    deleted = report.deleted.len(),
+                    "ext-tasks retention sweep"
+                ),
+                Err(e) => warn!(error = %e, "ext-tasks retention sweep failed"),
+            }
+        }
+    }
+
+    /// Refuses every task from here on.
+    pub(crate) fn close_admission(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
+    /// Gives the workers `grace` to finish, cancels those that wait for input or are left after
+    /// it, and marks their tasks `failed`.
+    pub(crate) async fn finish_workers(&self, grace: Duration) {
+        let runtime = turul_rt_core::RuntimeHandle::current();
+        let mut cancelled = Vec::new();
+        let in_grace = async {
+            while self.creating.load(Ordering::SeqCst) > 0 || !self.worker_ids().is_empty() {
+                for (id, owner) in self.running_workers() {
+                    // Waiting for a person would only use up the grace.
+                    if let Ok(Some(task)) = self.store.get(&id, owner.as_deref()).await
+                        && task.status == TaskStatus::InputRequired
+                    {
+                        cancelled.extend(self.cancel_worker(&id));
+                    }
+                }
+                crate::rt::sleep(SHUTDOWN_POLL).await;
+            }
+        };
+        let _ = runtime.timeout(grace, in_grace).await;
+        cancelled.extend(
+            self.worker_ids()
+                .iter()
+                .filter_map(|id| self.cancel_worker(id)),
+        );
+
+        let (ids, handles): (Vec<String>, Vec<JoinHandle<()>>) = cancelled.into_iter().unzip();
+        // A worker stops when its work next yields.
+        let _ = runtime
+            .timeout(CANCEL_WAIT, futures::future::join_all(handles))
+            .await;
+
+        let mut unsettled: BTreeSet<String> = ids.into_iter().collect();
+        let settle = async {
+            let mut writes: FuturesUnordered<_> = unsettled
+                .iter()
+                .cloned()
+                .map(|id| self.mark_failed(id))
+                .collect();
+            loop {
+                // Workers recorded late, by a creation that was still running, and those that
+                // ended without their outcome being stored.
+                let mut late: Vec<String> = self
+                    .worker_ids()
+                    .iter()
+                    .filter_map(|id| self.cancel_worker(id))
+                    .map(|(id, _)| id)
+                    .collect();
+                late.append(&mut self.unsettled.lock().expect("unsettled lock"));
+                for id in late {
+                    unsettled.insert(id.clone());
+                    writes.push(self.mark_failed(id));
+                }
+                // A worker still recorded is writing its outcome.
+                if writes.is_empty()
+                    && self.creating.load(Ordering::SeqCst) == 0
+                    && self.worker_ids().is_empty()
+                {
+                    break;
+                }
+                match runtime.timeout(SHUTDOWN_POLL, writes.next()).await {
+                    Ok(Some(id)) => {
+                        unsettled.remove(&id);
+                    }
+                    Ok(None) => crate::rt::sleep(SHUTDOWN_POLL).await,
+                    Err(_) => {}
+                }
+            }
+        };
+        if runtime.timeout(SETTLE_WAIT, settle).await.is_err() {
+            unsettled.extend(self.worker_ids());
+            unsettled.extend(self.unsettled.lock().expect("unsettled lock").drain(..));
+            for id in unsettled {
+                warn!(
+                    task_id = id,
+                    "task not settled at shutdown; its store may still show it running"
+                );
+            }
+            let creating = self.creating.load(Ordering::SeqCst);
+            if creating > 0 {
+                warn!(creating, "task creations still running at shutdown");
+            }
+        }
+    }
+
+    /// Marks a task the shutdown stopped as `failed`, asking again for as long as the store
+    /// does not take the write. Returns the id once nothing is left to settle.
+    async fn mark_failed(&self, task_id: String) -> String {
+        loop {
+            let error = serde_json::json!({ "code": -32603, "message": "server shut down" });
+            match self.store.fail(&task_id, error).await {
+                Ok(_) => return task_id,
+                // A result or a `tasks/cancel` that came first stays.
+                Err(e) if already_settled(&e) => return task_id,
+                Err(e) => warn!(task_id, error = %e, "task store did not take the failure"),
+            }
+            crate::rt::sleep(SETTLE_RETRY).await;
+        }
+    }
+
+    fn worker_ids(&self) -> Vec<String> {
+        let workers = self.workers.lock().expect("workers lock");
+        workers.keys().cloned().collect()
+    }
+
+    /// The workers that are not writing their outcome, with each task's owner.
+    fn running_workers(&self) -> Vec<(String, Option<String>)> {
+        let workers = self.workers.lock().expect("workers lock");
+        workers
+            .iter()
+            .filter(|(_, w)| !w.finishing)
+            .map(|(id, w)| (id.clone(), w.owner.clone()))
+            .collect()
+    }
+
+    /// Cancels a worker that is not writing its outcome, and forgets it.
+    fn cancel_worker(&self, task_id: &str) -> Option<(String, JoinHandle<()>)> {
+        let worker = {
+            let mut workers = self.workers.lock().expect("workers lock");
+            if workers.get(task_id).is_none_or(|w| w.finishing) {
+                return None;
+            }
+            workers.remove(task_id)?
+        };
+        worker.handle.abort();
+        Some((task_id.to_string(), worker.handle))
     }
 
     /// Returns the task store backing this runtime.
@@ -162,7 +437,7 @@ impl ExtTasksRuntime {
     ///
     /// # Panics
     ///
-    /// Panics if the internal abort-handle mutex is poisoned.
+    /// Panics if the internal worker mutex is poisoned.
     pub async fn create_and_spawn(
         self: &Arc<Self>,
         tool: Arc<dyn McpTool>,
@@ -170,9 +445,24 @@ impl ExtTasksRuntime {
         session: Option<SessionContext>,
     ) -> McpResult<CreateTaskResult> {
         let runtime = Arc::clone(self);
-        tokio::spawn(async move { runtime.create(tool, args, session).await })
-            .await
-            .map_err(|e| McpError::ToolExecutionError(format!("task creation: {e}")))?
+        let scope = self
+            .scope
+            .get()
+            .ok_or_else(|| McpError::configuration("tasks run once the server has started"))?;
+        let create = AssertUnwindSafe(runtime.create(tool, args, session))
+            .catch_unwind()
+            .map(|created| {
+                created.unwrap_or_else(|_| {
+                    Err(McpError::ToolExecutionError(
+                        "task creation panicked".to_string(),
+                    ))
+                })
+            });
+        FinishIfDropped {
+            future: Some(create.boxed()),
+            scope: scope.clone(),
+        }
+        .await
     }
 
     async fn create(
@@ -195,13 +485,24 @@ impl ExtTasksRuntime {
         };
         let owner = owner_from_session(&session);
 
+        // Counted before the check, so that `shutdown` waits for every creation it let in.
+        self.creating.fetch_add(1, Ordering::SeqCst);
+        let _admitted = Admitted(&self.creating);
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(McpError::JsonRpcError {
+                code: -32603,
+                message: turul_http_mcp_server::SHUTTING_DOWN.to_string(),
+                data: None,
+            });
+        }
+
         // Durably created BEFORE the response is sent (upstream overview:
         // "A CreateTaskResult is not returned until the task is findable").
         self.store
             .create(TaskState {
                 fields: fields.clone(),
                 status: TaskStatus::Working,
-                owner,
+                owner: owner.clone(),
                 input_requests: None,
                 collected_responses: InputResponses::new(),
                 request_state: None,
@@ -215,12 +516,27 @@ impl ExtTasksRuntime {
         let worker_task_id = task_id.clone();
         // Held across the spawn, so that a worker which finishes at once removes its handle
         // after it was inserted.
-        let mut aborts = self.aborts.lock().expect("aborts lock");
-        let handle = tokio::spawn(async move {
-            runtime.worker(worker_task_id, tool, args, session).await;
-        });
-        aborts.insert(task_id, handle.abort_handle());
-        drop(aborts);
+        let mut workers = self.workers.lock().expect("workers lock");
+        let worker = self
+            .scope
+            .get()
+            .expect("a creation runs on it")
+            .spawn(async move {
+                let _ending = Ending {
+                    runtime: Arc::clone(&runtime),
+                    task_id: worker_task_id.clone(),
+                };
+                runtime.worker(worker_task_id, tool, args, session).await;
+            });
+        workers.insert(
+            task_id,
+            Worker {
+                handle: worker,
+                owner,
+                finishing: false,
+            },
+        );
+        drop(workers);
 
         Ok(CreateTaskResult::new(Task {
             status: TaskStatus::Working,
@@ -259,7 +575,15 @@ impl ExtTasksRuntime {
                 s
             });
 
-            match tool.call(args.clone(), ctx).await {
+            let class = self
+                .classes
+                .get()
+                .map_or_else(Default::default, |c| c.tool(tool.name()));
+            let call = {
+                let (tool, args) = (Arc::clone(&tool), args.clone());
+                async move { tool.call(args, ctx).await }
+            };
+            match run_as(class, call).await.and_then(std::convert::identity) {
                 Ok(result) => {
                     match serde_json::to_value(&result) {
                         Ok(v) => self.finish(&task_id, Ok(v), &session).await,
@@ -301,8 +625,13 @@ impl ExtTasksRuntime {
                         .await
                     {
                         Ok(state) => self.notify(&session, &state).await,
+                        Err(e) if already_settled(&e) => {
+                            debug!(task_id, error = %e, "task was settled before it could ask");
+                            self.forget(&task_id);
+                            return;
+                        }
                         Err(e) => {
-                            warn!(task_id, error = %e, "require_input rejected (task likely cancelled)");
+                            warn!(task_id, error = %e, "input request not stored");
                             return;
                         }
                     }
@@ -327,12 +656,14 @@ impl ExtTasksRuntime {
                             // instances falls out of this for free.
                             Ok(Some(s)) if s.status.is_terminal() => {
                                 debug!(task_id, status = ?s.status, "task reached a terminal status while parked");
+                                self.forget(&task_id);
                                 break None;
                             }
                             // Still `input_required`; keep waiting.
                             Ok(Some(_)) => {}
                             Ok(None) => {
                                 debug!(task_id, "task disappeared while parked (deleted or swept)");
+                                self.forget(&task_id);
                                 break None;
                             }
                             Err(e) => {
@@ -340,10 +671,8 @@ impl ExtTasksRuntime {
                                 break None;
                             }
                         }
-                        tokio::time::sleep(std::time::Duration::from_millis(
-                            POLL_INTERVAL_MS as u64,
-                        ))
-                        .await;
+                        crate::rt::sleep(std::time::Duration::from_millis(POLL_INTERVAL_MS as u64))
+                            .await;
                     };
 
                     let Some(state) = resumed else { return };
@@ -375,18 +704,31 @@ impl ExtTasksRuntime {
         outcome: Result<Value, Value>,
         session: &Option<SessionContext>,
     ) {
+        if let Some(worker) = self.workers.lock().expect("workers lock").get_mut(task_id) {
+            worker.finishing = true;
+        }
         let stored = match outcome {
             Ok(result) => self.store.complete(task_id, result).await,
             Err(error) => self.store.fail(task_id, error).await,
         };
-        self.aborts.lock().expect("aborts lock").remove(task_id);
         match stored {
             Ok(state) => {
+                self.forget(task_id);
                 debug!(task_id, "task reached terminal status");
                 self.notify(session, &state).await;
             }
-            Err(e) => warn!(task_id, error = %e, "terminal write rejected (task likely cancelled)"),
+            Err(e) if already_settled(&e) => {
+                self.forget(task_id);
+                debug!(task_id, error = %e, "task was already settled");
+            }
+            // The worker stays recorded, so `shutdown` marks the task failed.
+            Err(e) => warn!(task_id, error = %e, "task outcome not stored"),
         }
+    }
+
+    /// Forgets a worker whose task has nothing left to settle.
+    fn forget(&self, task_id: &str) {
+        self.workers.lock().expect("workers lock").remove(task_id);
     }
 
     /// Delivers `tasks/update` responses to the store, which the parked worker
@@ -421,8 +763,10 @@ impl ExtTasksRuntime {
             // worker on any instance — including one parked waiting for input
             // — sees it on its next poll and stops. Aborting here just makes
             // the same-instance case immediate.
-            if let Some(handle) = self.aborts.lock().expect("aborts lock").remove(task_id) {
-                handle.abort();
+            // Bound first: a dropped worker takes the lock too.
+            let worker = self.workers.lock().expect("workers lock").remove(task_id);
+            if let Some(worker) = worker {
+                worker.handle.abort();
             }
         }
         Ok(cancelled)

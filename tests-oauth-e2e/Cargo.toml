@@ -14,6 +14,8 @@ aws_lc_rs = ["turul-mcp-client/aws_lc_rs", "turul-mcp-oauth/aws_lc_rs"]
 rust_crypto = ["turul-mcp-client/rust_crypto", "turul-mcp-oauth/rust_crypto"]
 
 [dev-dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
+turul-rt-tokio.workspace = true
 turul-mcp-client = { path = "../crates/turul-mcp-client", version = "0.4", default-features = false, features = [
   "http",
   "sse",
@@ -22,6 +24,7 @@ turul-mcp-client = { path = "../crates/turul-mcp-client", version = "0.4", defau
 ] }
 turul-mcp-oauth = { path = "../crates/turul-mcp-oauth", version = "0.4", default-features = false, features = [
   "protocol-2026-07-28",
+  "jwks",
 ] }
 turul-mcp-server = { path = "../crates/turul-mcp-server", version = "0.4", default-features = false, features = [
   "http",

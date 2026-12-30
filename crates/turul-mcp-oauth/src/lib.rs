@@ -34,6 +34,8 @@
 //!   binding) and injects claims into request extensions
 //! - [`JwtValidator`]: JWKS-backed validation, owned by [`turul_jwt_validator`]
 //!   and re-exported
+//! - [`hardened_validator_with_transport`]: the same, fetching keys through a
+//!   transport of the application's, which needs no Tokio
 //! - [`hardened_validator`]: a [`JwtValidator`] with this crate's key max-age,
 //!   stale window and fetch retry; rejects a non-loopback plaintext `jwks_uri`.
 //!   The bare constructor leaves those disabled
@@ -55,9 +57,11 @@ pub mod middleware;
 pub mod well_known;
 
 pub use error::OAuthError;
+#[cfg(feature = "jwks")]
+pub use jwt::hardened_validator;
 pub use jwt::{
-    Algorithm, JwksFetchErrorKind, JwtValidationError, JwtValidator, TokenClaims,
-    hardened_validator,
+    Algorithm, JwksFetchErrorKind, JwksResponse, JwksTransport, JwtValidationError, JwtValidator,
+    TokenClaims, TransportFuture, hardened_validator_with_transport,
 };
 pub use metadata::ProtectedResourceMetadata;
 pub use middleware::OAuthResourceMiddleware;
@@ -106,6 +110,7 @@ pub type RouteEntry = (String, Arc<dyn turul_http_mcp_server::routes::RouteHandl
 ///
 /// [`OAuthError::InvalidConfiguration`] if the metadata does not list exactly one
 /// authorization server, or if `jwks_uri` is rejected by [`hardened_validator`].
+#[cfg(feature = "jwks")]
 pub fn oauth_resource_server(
     metadata: ProtectedResourceMetadata,
     jwks_uri: &str,

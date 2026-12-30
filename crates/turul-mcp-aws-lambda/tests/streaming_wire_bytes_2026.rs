@@ -154,10 +154,7 @@ fn streamed_tool_call_wire_bytes() {
         std::env::set_var("AWS_LAMBDA_FUNCTION_MEMORY_SIZE", "128");
         std::env::set_var("AWS_LAMBDA_FUNCTION_VERSION", "1");
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("runtime");
+    let runtime = turul_rt_tokio::Runtime::current_thread().expect("runtime");
 
     let posted = runtime.block_on(async {
         let (tx, mut rx) = mpsc::unbounded_channel();

@@ -26,6 +26,7 @@ Add this to your `Cargo.toml`:
 [dependencies]
 turul-mcp-builders = "0.4"
 turul-mcp-server = "0.4"
+turul-rt = { version = "0.3", features = ["tokio"] }
 serde_json = "1.0"
 ```
 
@@ -38,7 +39,7 @@ serde_json = "1.0"
 use turul_mcp_server::{McpServer, ToolBuilder};
 use serde_json::json;
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Create a calculator tool at runtime
     let calculator = ToolBuilder::new("calculator")
@@ -60,10 +61,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("calculator-server")
         .version("1.0.0")
         .tool(calculator)
-        .bind_address("127.0.0.1:8080".parse()?)
         .build()?;
 
-    server.run().await
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 

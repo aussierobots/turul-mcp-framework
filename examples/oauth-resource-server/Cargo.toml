@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+turul-rt = { workspace = true, features = ["tokio"] }
 turul-mcp-server = { workspace = true, features = ["http", "sse"] }
 turul-mcp-protocol = { workspace = true }
 turul-mcp-session-storage = { workspace = true }

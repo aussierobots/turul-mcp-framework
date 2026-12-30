@@ -39,13 +39,13 @@ see [The MCP 2026-07-28 specification](#the-mcp-2026-07-28-specification).
 
 ### Setup
 
-Create a project and add the two dependencies it needs:
+Create a project and add the two dependencies it needs, the server and the runtime it runs on:
 
 ```bash
 cargo new turul-hello
 cd turul-hello
 cargo add turul-mcp-server
-cargo add tokio --features full
+cargo add turul-rt --features tokio
 ```
 
 `use turul_mcp_server::prelude::*;` brings in `McpServer`, `McpResult`, `SessionContext` and
@@ -68,17 +68,17 @@ async fn add(
     Ok(a + b)  // Returned to the client as {"result": 8.0}
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool_fn(add)  // Use function name directly
-        .bind_address("127.0.0.1:8641".parse()?)
         .build()?;
 
-    server.run().await?;  // `run()` yields Result<(), McpError>, so `?` then Ok(())
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8641".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -138,17 +138,17 @@ impl Calculator {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("calculator-server")
         .version("1.0.0")
         .tool(Calculator { a: 0.0, b: 0.0, operation: "+".to_string() })
-        .bind_address("127.0.0.1:8642".parse()?)  // Different port
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8642".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -199,18 +199,18 @@ async fn get_user_profile(user_id: String) -> McpResult<Vec<ResourceContent>> {
     )])
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("resource-server")
         .version("1.0.0")
         .resource_fn(get_config)       // Static resource
         .resource_fn(get_user_profile) // Template: file:///users/{user_id}.json
-        .bind_address("127.0.0.1:8643".parse()?)  // Different port
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8643".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -728,7 +728,6 @@ let server = McpServer::builder()
     .notification_provider(ProgressNotification::new())
     .notification_providers(vec![AlertNotification::new(), StatusNotification::new()])
     // Server configuration
-    .bind_address("127.0.0.1:8080".parse()?)
     .build()?;
 ```
 

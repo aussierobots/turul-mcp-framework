@@ -412,6 +412,10 @@ impl DynamoDbTaskStorage {
     /// Auto-detects the table's naming convention (camelCase vs snake_case)
     /// from its key schema. New tables are created with camelCase.
     pub async fn with_config(config: DynamoDbTaskConfig) -> Result<Self, TaskStorageError> {
+        if let Some(why) = crate::needs_tokio("DynamoDbTaskStorage") {
+            return Err(TaskStorageError::Generic(why));
+        }
+
         info!(
             "Initializing DynamoDB task storage with table: {} in region: {}",
             config.table_name, config.region

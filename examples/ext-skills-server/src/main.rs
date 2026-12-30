@@ -16,7 +16,7 @@ use turul_mcp_ext_skills::{SkillEntry, SkillName, SkillPath};
 use turul_mcp_server::ext_skills::SkillCatalog;
 use turul_mcp_server::prelude::*;
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
     let port: u16 = std::env::args()
@@ -50,8 +50,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .name("ext-skills-server")
         .version(env!("CARGO_PKG_VERSION"))
         .with_ext_skills(catalog)
-        .bind_address(format!("127.0.0.1:{port}").parse()?)
         .build()?;
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(format!("127.0.0.1:{port}").parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

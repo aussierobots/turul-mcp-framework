@@ -13,6 +13,7 @@
 //!   4. Stateless mode (no session header at all) still works — guards
 //!      against accidental "abort if session_id is None" pre-flight.
 
+use futures::StreamExt;
 use std::time::Duration;
 
 use wiremock::matchers::{method, path};
@@ -80,7 +81,7 @@ async fn test_sse_get_400_terminates_listener_and_clears_session() {
     let mut rx = transport.start_event_listener().await.unwrap();
 
     // Listener should emit one Error event then close the channel.
-    let evt = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+    let evt = tokio::time::timeout(Duration::from_secs(2), rx.next())
         .await
         .expect("listener must emit an event within 2s")
         .expect("channel must yield Some(_) before closing");
@@ -131,7 +132,7 @@ async fn test_sse_get_5xx_does_not_terminate_listener() {
     let mut rx = transport.start_event_listener().await.unwrap();
 
     // First event: an Error("HTTP 503") — listener must NOT have exited.
-    let evt = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+    let evt = tokio::time::timeout(Duration::from_secs(2), rx.next())
         .await
         .expect("listener must emit an event within 2s")
         .expect("channel must yield Some(_)");
@@ -156,7 +157,7 @@ async fn test_sse_get_5xx_does_not_terminate_listener() {
     // internal sender clone via `event_sender`, so `Ok(None)` here would only
     // happen if the transport itself dropped the listener early — which is
     // exactly the regression we want to catch.
-    let immediate_close = tokio::time::timeout(Duration::from_millis(200), rx.recv()).await;
+    let immediate_close = tokio::time::timeout(Duration::from_millis(200), rx.next()).await;
     assert!(
         !matches!(immediate_close, Ok(None)),
         "5xx must not close the listener within the backoff window, got {immediate_close:?}"
@@ -197,7 +198,7 @@ async fn test_sse_4xx_does_not_clobber_fresher_session_id() {
     transport.set_session_id("new".to_string());
 
     // Wait for the listener's terminal Error.
-    let _ = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+    let _ = tokio::time::timeout(Duration::from_secs(2), rx.next())
         .await
         .expect("listener must emit an event")
         .expect("channel must yield Some(_)");
@@ -253,7 +254,7 @@ async fn test_sse_listener_works_without_session_id() {
 
     // Must receive the notification — listener must NOT abort just because
     // session_id is None.
-    let evt = tokio::time::timeout(Duration::from_secs(2), rx.recv())
+    let evt = tokio::time::timeout(Duration::from_secs(2), rx.next())
         .await
         .expect("listener must emit an event within 2s")
         .expect("channel must yield Some(_)");

@@ -92,6 +92,23 @@ impl LambdaMcpServer {
             }
         }
 
+        #[cfg(feature = "protocol-2026-07-28")]
+        let runtime = {
+            let handle = turul_rt_core::RuntimeHandle::try_current().ok_or_else(|| {
+                crate::error::LambdaError::Configuration(
+                    "the server starts inside a turul-rt runtime, such as \
+                     #[turul_rt::main(backend = \"tokio\")] makes"
+                        .to_string(),
+                )
+            })?;
+            let scope = Arc::new(handle.scope());
+            self.core.start_workers(&scope);
+            crate::rt::ServerRuntime {
+                handle,
+                _scope: scope,
+            }
+        };
+
         let parts = self.core.transport_parts();
 
         // Start session cleanup task (same as the HTTP server)
@@ -205,6 +222,9 @@ impl LambdaMcpServer {
         )
         .with_server_info(parts.implementation)
         .with_tool_notifier(parts.tool_notifier);
+
+        #[cfg(feature = "protocol-2026-07-28")]
+        let handler = handler.with_runtime(runtime);
 
         #[cfg(feature = "dynamic-tools")]
         let handler = match parts.tool_registry {

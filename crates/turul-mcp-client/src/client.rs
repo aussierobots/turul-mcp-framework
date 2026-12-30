@@ -1,6 +1,9 @@
 //! Main MCP client implementation
 
-use crate::rt::timeout;
+use crate::rt::Rt;
+use crate::transport::exchange::{SharedClient, shared};
+use crate::transport::http::HttpTransport;
+use futures::StreamExt;
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -11,7 +14,7 @@ use crate::config::ClientConfig;
 use crate::error::{McpClientError, McpClientResult, SessionError};
 use crate::session::{SessionManager, SessionState};
 use crate::streaming::StreamHandler;
-use crate::transport::BoxedTransport;
+use crate::transport::{BoxedTransport, MessageStream};
 
 // Re-export protocol types for convenience
 use turul_mcp_protocol_2025_11_25::completion::{
@@ -53,7 +56,9 @@ pub struct McpClient {
     /// Request ID counter
     request_counter: Arc<std::sync::atomic::AtomicU64>,
     /// Handle for the response consumer task (sends JSON-RPC responses back to server)
-    response_consumer_handle: Arc<parking_lot::Mutex<Option<crate::rt::JoinHandle<()>>>>,
+    response_consumer_handle: Arc<parking_lot::Mutex<Option<crate::rt::Task>>>,
+    /// Where the client's tasks and timers run
+    rt: Rt,
     /// Cached tool list (invalidated by `notifications/tools/list_changed`)
     cached_tools: Arc<RwLock<Option<Vec<Tool>>>>,
     /// SEP-2243 `Mcp-Param-*` bindings per tool, from the raw 2026 `tools/list`
@@ -153,7 +158,7 @@ impl Drop for McpClient {
 
         // Spawn a background task to handle cleanup
         // We can't await in Drop, so we spawn a task that will complete cleanup
-        crate::rt::spawn(async move {
+        self.rt.spawn(async move {
             // Only send DELETE if we have a session ID
             if let Some(session_id_str) = session_id.session_id_optional().await {
                 info!(
@@ -203,6 +208,7 @@ impl McpClient {
             transport: Arc::new(transport),
             session,
             config,
+            rt: Rt::current(),
             stream_handler: Arc::new(tokio::sync::Mutex::new(StreamHandler::new())),
             request_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             response_consumer_handle: Arc::new(parking_lot::Mutex::new(None)),
@@ -321,7 +327,7 @@ impl McpClient {
 
                 // Spawn consumer task that drains the channel and sends responses
                 let transport_clone = Arc::clone(&self.transport);
-                let consumer_handle = crate::rt::spawn(async move {
+                let consumer_handle = self.rt.spawn(async move {
                     while let Some(response) = response_rx.recv().await {
                         if let Err(e) = transport_clone.send_notification(response).await {
                             warn!("Failed to send response back to server: {}", e);
@@ -448,11 +454,13 @@ impl McpClient {
         // FallbackTo2025 arm restores the legacy header before `initialize`.
         self.transport.set_protocol_version(p2026::MCP_VERSION);
 
-        match timeout(
-            self.config.timeouts.initialization,
-            self.send_request_with_headers_internal(envelope),
-        )
-        .await
+        match self
+            .rt
+            .timeout(
+                self.config.timeouts.initialization,
+                self.send_request_with_headers_internal(envelope),
+            )
+            .await
         {
             Err(_) => Err(McpClientError::Timeout),
             Ok(Ok(resp)) => {
@@ -596,12 +604,14 @@ impl McpClient {
         let json_rpc_request = self.build_request("initialize", request_json);
 
         // Send initialize request with timeout (need headers for session ID)
-        let response = timeout(
-            self.config.timeouts.initialization,
-            self.send_request_with_headers_internal(json_rpc_request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)?;
+        let response = self
+            .rt
+            .timeout(
+                self.config.timeouts.initialization,
+                self.send_request_with_headers_internal(json_rpc_request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)?;
 
         let transport_response = response?;
 
@@ -730,7 +740,7 @@ impl McpClient {
                     delay_ms = delay.as_millis(),
                     "Retrying request"
                 );
-                crate::rt::sleep(delay).await;
+                self.rt.sleep(delay).await;
             }
 
             match self.send_request_raw(request.clone()).await {
@@ -837,7 +847,7 @@ impl McpClient {
                     delay_ms = delay.as_millis(),
                     "Retrying request with headers"
                 );
-                crate::rt::sleep(delay).await;
+                self.rt.sleep(delay).await;
             }
 
             match self.send_request_with_headers_raw(request.clone()).await {
@@ -867,12 +877,13 @@ impl McpClient {
         &self,
         request: Value,
     ) -> McpClientResult<crate::transport::TransportResponse> {
-        timeout(
-            self.config.timeouts.request,
-            self.transport.send_request_with_headers(request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)?
+        self.rt
+            .timeout(
+                self.config.timeouts.request,
+                self.transport.send_request_with_headers(request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)?
     }
 
     /// Send raw request without retries
@@ -881,12 +892,14 @@ impl McpClient {
             return Err(SessionError::NotInitialized.into());
         }
 
-        let response = timeout(
-            self.config.timeouts.request,
-            self.transport.send_request(request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)??;
+        let response = self
+            .rt
+            .timeout(
+                self.config.timeouts.request,
+                self.transport.send_request(request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)??;
 
         // Check for JSON-RPC error
         if let Some(error) = response.get("error") {
@@ -1147,13 +1160,15 @@ impl McpClient {
         }
         let mut renegotiated = false;
         let response = loop {
-            let sent = crate::rt::timeout(
-                self.config.timeouts.request,
-                self.transport
-                    .send_request_with_extra_headers(request.clone(), extra_headers),
-            )
-            .await
-            .map_err(|_| McpClientError::Timeout)?;
+            let sent = self
+                .rt
+                .timeout(
+                    self.config.timeouts.request,
+                    self.transport
+                        .send_request_with_extra_headers(request.clone(), extra_headers),
+                )
+                .await
+                .map_err(|_| McpClientError::Timeout)?;
             let outcome = sent.and_then(|response| match response.get("error") {
                 Some(error) => {
                     let code = error.get("code").and_then(|c| c.as_i64()).unwrap_or(-1) as i32;
@@ -1303,7 +1318,9 @@ impl McpClient {
             let mut receiver = self.transport.send_request_streaming(request).await?;
 
             // The server MUST send the acknowledgement first.
-            let ack = crate::rt::timeout(self.config.timeouts.request, receiver.recv())
+            let ack = self
+                .rt
+                .timeout(self.config.timeouts.request, receiver.next())
                 .await
                 .map_err(|_| McpClientError::Timeout)?
                 .ok_or_else(|| {
@@ -1404,10 +1421,12 @@ impl McpClient {
             let request = self.build_request("tools/call", params);
             let mut receiver = self.transport.send_request_streaming(request).await?;
 
-            let deadline = crate::rt::TimerInstant::now() + self.config.timeouts.request;
+            let deadline = self.rt.now() + self.config.timeouts.request;
             loop {
-                let remaining = deadline.saturating_duration_since(crate::rt::TimerInstant::now());
-                let frame = crate::rt::timeout(remaining, receiver.recv())
+                let remaining = deadline.saturating_duration_since(self.rt.now());
+                let frame = self
+                    .rt
+                    .timeout(remaining, receiver.next())
                     .await
                     .map_err(|_| McpClientError::Timeout)?
                     .ok_or_else(|| {
@@ -1420,6 +1439,7 @@ impl McpClient {
                     continue;
                 }
                 if let Some(err) = frame.get("error") {
+                    self.finish_reading(receiver);
                     return Err(McpClientError::server_error(
                         err.get("code").and_then(|c| c.as_i64()).unwrap_or(0) as i32,
                         err.get("message")
@@ -1429,6 +1449,7 @@ impl McpClient {
                     ));
                 }
                 if frame.get("result").is_some() {
+                    self.finish_reading(receiver);
                     return crate::protocol::v2026_07_28::parse_call_tool(
                         frame.get("result").unwrap_or(&Value::Null),
                     );
@@ -1691,7 +1712,9 @@ impl McpClient {
                 .poll_interval_ms
                 .unwrap_or(500.0)
                 .clamp(50.0, 30_000.0);
-            crate::rt::sleep(std::time::Duration::from_millis(interval_ms as u64)).await;
+            self.rt
+                .sleep(std::time::Duration::from_millis(interval_ms as u64))
+                .await;
         }
     }
 
@@ -2400,12 +2423,14 @@ impl McpClient {
         let request = self.build_request("tasks/result", json!({ "taskId": task_id }));
 
         // Use long_operation timeout since tasks/result blocks until terminal
-        let response = timeout(
-            self.config.timeouts.long_operation,
-            self.send_request_internal(request),
-        )
-        .await
-        .map_err(|_| McpClientError::Timeout)??;
+        let response = self
+            .rt
+            .timeout(
+                self.config.timeouts.long_operation,
+                self.send_request_internal(request),
+            )
+            .await
+            .map_err(|_| McpClientError::Timeout)??;
 
         let result = response.get("result").cloned().unwrap_or(Value::Null);
         debug!(task_id = task_id, "Task result retrieved");
@@ -2463,8 +2488,19 @@ impl McpClient {
         }
     }
 
+    /// Reads what is left of a reply whose response has arrived, so that its connection
+    /// can carry another request.
+    #[cfg(any(feature = "client-bilingual", feature = "client-2026-07-28-only"))]
+    fn finish_reading(&self, mut messages: MessageStream) {
+        let rt = self.rt.clone();
+        self.rt.spawn(async move {
+            let rest = async { while messages.next().await.is_some() {} };
+            let _ = rt.timeout(std::time::Duration::from_secs(5), rest).await;
+        });
+    }
+
     /// Get stream handler for event callbacks
-    pub async fn stream_handler(&self) -> tokio::sync::MutexGuard<'_, StreamHandler> {
+    pub async fn stream_handler(&self) -> impl std::ops::Deref<Target = StreamHandler> + '_ {
         self.stream_handler.lock().await
     }
 
@@ -2568,6 +2604,7 @@ pub struct McpClientBuilder {
     url: Option<String>,
     config: Option<ClientConfig>,
     notification_callback: Option<NotificationCallback>,
+    http_client: Option<SharedClient>,
     #[cfg(feature = "oauth-client-credentials")]
     oauth_client_credentials: Option<crate::oauth_client_credentials::ClientCredentials>,
 }
@@ -2580,6 +2617,7 @@ impl McpClientBuilder {
             url: None,
             config: None,
             notification_callback: None,
+            http_client: None,
             #[cfg(feature = "oauth-client-credentials")]
             oauth_client_credentials: None,
         }
@@ -2598,6 +2636,19 @@ impl McpClientBuilder {
         credentials: crate::oauth_client_credentials::ClientCredentials,
     ) -> Self {
         self.oauth_client_credentials = Some(credentials);
+        self
+    }
+
+    /// Sends with `client`, turul-http's trait, on either backend or wasm32, rather than
+    /// with reqwest. The application builds the client, and with it the connector, TLS
+    /// roots and limits. It applies to the transport `build()` makes from
+    /// [`with_url`](Self::with_url) over Streamable HTTP; a redirect is returned as an
+    /// error, and proxy variables are not used.
+    ///
+    /// Off wasm32, `build()` must then run inside a turul-rt runtime, which the client's
+    /// tasks and timers use.
+    pub fn http_client(mut self, client: Arc<dyn turul_http::HttpClient>) -> Self {
+        self.http_client = Some(shared(client));
         self
     }
 
@@ -2655,12 +2706,13 @@ impl McpClientBuilder {
     /// If `with_url()` was used, the transport is constructed here with `ConnectionConfig` applied.
     /// If `with_transport()` was used, the provided transport is used as-is.
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// Panics if neither `with_transport()` nor `with_url()` was called, and, with
-    /// the `oauth-client-credentials` feature, if credentials were attached but the
-    /// transport is not one `build()` creates over Streamable HTTP.
-    pub fn build(self) -> McpClient {
+    /// Returns [`McpClientError::Config`] when neither `with_transport()` nor `with_url()`
+    /// was called, when [`http_client`](Self::http_client) or OAuth credentials were given
+    /// for a transport that cannot use them, and when there is no HTTP client to send with.
+    /// Returns the transport's error when it cannot be constructed.
+    pub fn build(self) -> McpClientResult<McpClient> {
         let config = self.config.unwrap_or_default();
         #[cfg(feature = "oauth-client-credentials")]
         let oauth = self.oauth_client_credentials;
@@ -2672,53 +2724,87 @@ impl McpClientBuilder {
                     Ok(crate::transport::TransportType::Http)
                 )
             });
-            assert!(
-                http,
-                "with_oauth_client_credentials needs with_url() over Streamable HTTP; \
-                 for a caller-built transport use HttpTransport::with_oauth_client_credentials"
-            );
+            if !http {
+                return Err(McpClientError::config(
+                    "with_oauth_client_credentials needs with_url() over Streamable HTTP; \
+                     for a caller-built transport use HttpTransport::with_oauth_client_credentials",
+                ));
+            }
         }
-        let transport = if let Some(transport) = self.transport {
-            transport
-        } else if let Some(ref url) = self.url {
-            // Detect transport type from URL, then construct with config applied
-            let transport_type = crate::transport::detect_transport_type(url)
-                .expect("URL was validated in with_url() but detection failed");
-            match transport_type {
+        let transport = match (self.transport, self.url) {
+            (Some(_), _) if self.http_client.is_some() => {
+                return Err(McpClientError::config(
+                    "http_client applies to the transport build() makes from with_url(); \
+                     give it to HttpTransport::with_http_client for one of your own",
+                ));
+            }
+            (Some(transport), _) => transport,
+            (None, None) => {
+                return Err(McpClientError::config(
+                    "set a transport with with_url() or with_transport()",
+                ));
+            }
+            (None, Some(url)) => match crate::transport::detect_transport_type(&url)? {
                 crate::transport::TransportType::Http => {
-                    let http =
-                        crate::transport::http::HttpTransport::with_config(url, &config.connection)
-                            .expect(
-                                "URL was validated in with_url() but transport construction failed",
-                            );
+                    let http = match self.http_client {
+                        Some(client) => HttpTransport::turul(&url, client, &config.connection)?,
+                        None => default_transport(&url, &config)?,
+                    };
                     #[cfg(feature = "oauth-client-credentials")]
                     let http = match oauth {
-                        Some(credentials) => http
-                            .with_oauth_client_credentials(credentials)
-                            .expect("the OAuth HTTP client uses only default settings"),
+                        Some(credentials) => http.with_oauth_client_credentials(credentials)?,
                         None => http,
                     };
                     Box::new(http) as crate::transport::BoxedTransport
                 }
-                #[cfg(target_arch = "wasm32")]
-                crate::transport::TransportType::Sse => {
-                    panic!("the SSE transport is not available on wasm32; use HTTP")
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                crate::transport::TransportType::Sse => {
-                    // SSE is a legacy transport — ConnectionConfig not wired (no with_config)
-                    Box::new(
-                        #[allow(deprecated)] // ≤2024-11-05 fallback (SEP-2596)
-                        crate::transport::sse::SseTransport::new(url)
-                            .expect("URL was validated in with_url() but SSE construction failed"),
-                    )
-                }
-            }
-        } else {
-            panic!("Transport must be set via with_transport() or with_url() before building");
+                crate::transport::TransportType::Sse => sse_transport(&url, self.http_client)?,
+            },
         };
 
-        McpClient::new_with_callback(transport, config, self.notification_callback)
+        Ok(McpClient::new_with_callback(
+            transport,
+            config,
+            self.notification_callback,
+        ))
+    }
+}
+
+/// The transport `build()` makes when no HTTP client was given.
+#[cfg(feature = "reqwest")]
+fn default_transport(url: &str, config: &ClientConfig) -> McpClientResult<HttpTransport> {
+    HttpTransport::with_config(url, &config.connection)
+}
+
+#[cfg(not(feature = "reqwest"))]
+fn default_transport(_url: &str, _config: &ClientConfig) -> McpClientResult<HttpTransport> {
+    Err(McpClientError::config(
+        "no HTTP client: enable the `reqwest` feature or pass one to http_client()",
+    ))
+}
+
+/// The 2024-11-05 SSE transport, which is reqwest's.
+fn sse_transport(
+    url: &str,
+    http_client: Option<SharedClient>,
+) -> McpClientResult<crate::transport::BoxedTransport> {
+    if http_client.is_some() {
+        return Err(McpClientError::config(
+            "the 2024-11-05 SSE transport uses reqwest, not http_client",
+        ));
+    }
+    #[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
+    {
+        // ConnectionConfig is not wired into the deprecated transport.
+        #[allow(deprecated)] // ≤2024-11-05 fallback (SEP-2596)
+        let transport = crate::transport::sse::SseTransport::new(url)?;
+        Ok(Box::new(transport))
+    }
+    #[cfg(not(all(feature = "reqwest", not(target_arch = "wasm32"))))]
+    {
+        let _ = url;
+        Err(McpClientError::config(
+            "the 2024-11-05 SSE transport needs the `reqwest` feature and is not on wasm32",
+        ))
     }
 }
 
@@ -2771,13 +2857,13 @@ pub struct SubscriptionStream {
     /// stream — the id [`McpClient::cancel_request`] takes to close it
     /// explicitly.
     request_id: Option<String>,
-    receiver: tokio::sync::mpsc::UnboundedReceiver<Value>,
+    receiver: MessageStream,
 }
 
 impl SubscriptionStream {
     /// Next notification on the stream (`None` when the server closes it).
     pub async fn next(&mut self) -> Option<Value> {
-        self.receiver.recv().await
+        self.receiver.next().await
     }
 
     /// JSON-RPC id of the `subscriptions/listen` request that opened this
@@ -2806,7 +2892,8 @@ mod tests {
         let transport = HttpTransport::new("http://localhost:8080/mcp").unwrap();
         let client = McpClientBuilder::new()
             .with_transport(Box::new(transport))
-            .build();
+            .build()
+            .unwrap();
 
         // Basic smoke test
         assert!(!client.is_ready().await);
@@ -2966,6 +3053,7 @@ mod tests {
             self.event_rx
                 .lock()
                 .take()
+                .map(crate::transport::event_stream)
                 .ok_or_else(|| McpClientError::generic("Event listener already started"))
         }
 
@@ -2994,7 +3082,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         // connect() wires up StreamHandler + consumer task + runs initialization
         client.connect().await.unwrap();
@@ -3067,7 +3156,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3126,7 +3216,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
         client.connect().await.unwrap();
 
         client.disconnect().await.unwrap();
@@ -3162,7 +3253,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
         client.connect().await.unwrap();
 
         drop(client);
@@ -3180,7 +3272,8 @@ mod tests {
         let client = McpClientBuilder::new()
             .with_url("http://localhost:9999/sse")
             .unwrap()
-            .build();
+            .build()
+            .unwrap();
         let status = client.connection_status().await;
         assert_eq!(
             status.transport_type,
@@ -3194,7 +3287,8 @@ mod tests {
         let client = McpClientBuilder::new()
             .with_url("http://localhost:9999/mcp")
             .unwrap()
-            .build();
+            .build()
+            .unwrap();
         let status = client.connection_status().await;
         assert_eq!(
             status.transport_type,
@@ -3378,6 +3472,7 @@ mod tests {
             self.event_rx
                 .lock()
                 .take()
+                .map(crate::transport::event_stream)
                 .ok_or_else(|| McpClientError::generic("Event listener already started"))
         }
 
@@ -3818,7 +3913,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3858,7 +3954,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3894,7 +3991,8 @@ mod tests {
 
         let client = McpClientBuilder::new()
             .with_transport(Box::new(mock))
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 
@@ -3936,7 +4034,8 @@ mod tests {
             .on_notification(move |method, _params| {
                 received_methods_clone.lock().push(method.to_string());
             })
-            .build();
+            .build()
+            .unwrap();
 
         client.connect().await.unwrap();
 

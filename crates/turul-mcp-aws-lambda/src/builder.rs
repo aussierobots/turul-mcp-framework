@@ -704,6 +704,12 @@ impl LambdaMcpServerBuilder {
     /// [`McpServerBuilder::build`]; its configuration errors are returned as
     /// [`LambdaError::Configuration`].
     pub async fn build(mut self) -> Result<LambdaMcpServer> {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return Err(crate::LambdaError::Configuration(
+                "the Lambda runtime needs the Tokio backend (turul-rt-tokio)".to_string(),
+            ));
+        }
+
         // Origin validation policy: an explicit `.origin_policy()`
         // wins; otherwise an explicit CORS configuration is the operator's
         // declaration of allowed origins and the policy follows it. With no
@@ -834,7 +840,11 @@ mod tests {
         feature = "cors",
         feature = "protocol-2026-07-28"
     ))]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn production_config_constructs_no_session_storage() {
         let builder = LambdaMcpServerBuilder::new()
             .production_config()
@@ -903,7 +913,11 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_builder_basic() {
         let server = LambdaMcpServerBuilder::new()
             .name("test-server")
@@ -924,7 +938,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_simple_lambda_server() {
         let tools = vec![TestTool];
         let server = simple_lambda_server(tools).await.unwrap();
@@ -939,7 +957,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_builder_extension_trait() {
         let tools = vec![TestTool, TestTool];
 
@@ -968,7 +990,11 @@ mod tests {
     // builder, which could share a bug.
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_registered_methods_parity_2026_07_28() {
         use std::collections::BTreeSet;
 
@@ -1010,7 +1036,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_registered_methods_parity_2025_11_25() {
         use std::collections::BTreeSet;
 
@@ -1062,7 +1092,11 @@ mod tests {
     }
 
     #[cfg(feature = "cors")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_cors_configuration() {
         let server = LambdaMcpServerBuilder::new()
             .cors_allow_all_origins()
@@ -1134,7 +1168,11 @@ mod tests {
         /// Repros the original drop-on-the-floor bug: before the fix,
         /// `server.handler().await.handle_streaming(OPTIONS)` returned a
         /// preflight response with no `Access-Control-Allow-Origin`.
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn builder_path_streaming_preflight_has_cors() {
             let server = LambdaMcpServerBuilder::new()
                 .cors_allow_all_origins()
@@ -1162,7 +1200,11 @@ mod tests {
         /// CORS origin list derives the origin-validation AllowList
         /// at build: the listed origin reaches dispatch; an unlisted
         /// cross-origin request is rejected 403 before anything else runs.
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn cors_origin_list_derives_origin_allowlist() {
             let server = LambdaMcpServerBuilder::new()
                 .cors_allow_origins(vec!["https://client.example.test".to_string()])
@@ -1204,7 +1246,11 @@ mod tests {
         /// Non-preflight: a middleware-emitted 401 through the builder-path
         /// streaming handler must also carry CORS — this is the production
         /// failure mode that previously masquerade-ed as a CORS bug.
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn builder_path_streaming_401_has_cors_and_exposes_www_authenticate() {
             struct ForceChallenge;
 
@@ -1272,7 +1318,11 @@ mod tests {
         /// Negative: builder with no CORS configured → no CORS headers.
         /// Guards against accidentally injecting defaults for consumers who
         /// opted out (or never opted in).
-        #[tokio::test]
+        #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+        #[cfg_attr(
+            feature = "protocol-2026-07-28",
+            turul_rt::test(runtime = turul_rt_tokio::Runtime)
+        )]
         async fn builder_path_without_cors_emits_no_cors_headers() {
             let server = LambdaMcpServerBuilder::new()
                 .storage(Arc::new(InMemorySessionStorage::new()))
@@ -1291,7 +1341,11 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     #[allow(deprecated)] // asserts the 2025-lane enable_get_sse plumbing
     async fn test_sse_toggle_functionality() {
         // Test that SSE can be toggled on/off/on correctly
@@ -1350,7 +1404,11 @@ mod tests {
     // Tasks moved to the turul-mcp-ext-tasks extension in 2026-07-28; the task
     // runtime/storage builder surface and the capabilities.tasks field are 2025-only.
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_builder_without_tasks_no_capability() {
         let server = LambdaMcpServerBuilder::new()
             .name("no-tasks")
@@ -1368,7 +1426,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_builder_with_task_storage_advertises_capability() {
         use turul_mcp_server::task_storage::InMemoryTaskStorage;
 
@@ -1404,7 +1466,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_builder_with_task_runtime_advertises_capability() {
         let runtime = Arc::new(turul_mcp_server::TaskRuntime::in_memory());
 
@@ -1425,7 +1491,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_task_recovery_timeout_configuration() {
         use turul_mcp_server::task_storage::InMemoryTaskStorage;
 
@@ -1447,7 +1517,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_backward_compatibility_no_tasks() {
         // Existing builder pattern still works unchanged
         let server = LambdaMcpServerBuilder::new()
@@ -1545,7 +1619,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_nonblocking_tools_call_with_task() {
         use turul_mcp_server::SessionAwareToolHandler;
         use turul_mcp_server::task_storage::InMemoryTaskStorage;
@@ -1789,7 +1867,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_resource_auto_detection_static() {
         let builder = LambdaMcpServerBuilder::new()
             .name("test")
@@ -1806,7 +1888,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_resource_auto_detection_template() {
         let builder = LambdaMcpServerBuilder::new()
             .name("test")
@@ -1823,7 +1909,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_resource_auto_detection_mixed() {
         let mixed = || {
             LambdaMcpServerBuilder::new()
@@ -1841,7 +1931,11 @@ mod tests {
         assert_eq!(templates[0]["uriTemplate"], "agent://agents/{agent_id}");
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_build_advertises_resources_capability_for_templates_only() {
         let server = LambdaMcpServerBuilder::new()
             .name("template-only")
@@ -1858,7 +1952,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_build_advertises_resources_capability_for_static_only() {
         let server = LambdaMcpServerBuilder::new()
             .name("static-only")
@@ -1875,7 +1973,11 @@ mod tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_build_no_resources_no_capability() {
         let server = LambdaMcpServerBuilder::new()
             .name("no-resources")
@@ -1893,7 +1995,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_builder_templates_list_returns_template() {
         let builder = LambdaMcpServerBuilder::new()
             .name("template-test")
@@ -1916,7 +2022,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_builder_resources_list_returns_static() {
         let builder = LambdaMcpServerBuilder::new()
             .name("static-test")
@@ -1932,7 +2042,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2026-07-28")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_lambda_builder_mixed_resources_separation() {
         // Build with both static and template resources
         let mixed = || {
@@ -1964,7 +2078,11 @@ mod tests {
     }
 
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_tasks_get_route_registered() {
         use turul_mcp_server::TasksGetHandler;
         use turul_mcp_server::handlers::McpHandler;
@@ -2003,7 +2121,11 @@ mod tests {
     // Drives the 2025-11-25 initialize handshake to obtain an Mcp-Session-Id;
     // the 2026-07-28 stateless core has no initialize and returns no session id.
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_resources_read_registered_by_default() {
         use lambda_http::Body as LambdaBody;
 
@@ -2086,7 +2208,11 @@ mod tests {
     /// resources/templates/list is registered unconditionally, matching the
     /// local builder: a server with no templates reports an empty list.
     #[cfg(feature = "protocol-2025-11-25")]
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_resources_templates_list_answers_empty_without_templates() {
         use lambda_http::Body as LambdaBody;
 

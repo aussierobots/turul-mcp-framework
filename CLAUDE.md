@@ -41,8 +41,7 @@ See https://modelcontextprotocol.io/specification/2026-07-28.
 > into `main` without express authority" and "`main` continues to hold 2025-11-25".
 > Both were correct until 2026-08-15 and are now false; leaving them would have
 > bound future sessions to a branch that no longer exists. Ordinary contribution
-> rules apply from here — feature branches, PRs, and the maintainer's call on
-> merging.
+> rules apply from here — see [docs/rules/branching.md](docs/rules/branching.md).
 
 Normal release discipline still applies, and two habits from the lock are worth
 keeping because they are good practice rather than branch-specific:
@@ -113,6 +112,7 @@ spec > ADR > code > rule text.
 | [notification-architecture.md](docs/rules/notification-architecture.md) | SessionManager as sole event bus; wire-complete notification envelopes; handler error rules |
 | [wire-format-compliance.md](docs/rules/wire-format-compliance.md) | Streamable HTTP headers/status codes, camelCase JSON, structuredContent, 2025-11-25 opt-in lane |
 | [scope-discipline.md](docs/rules/scope-discipline.md) | Minimal fixes only; stay inside the approved plan; core-crate change checklist |
+| [branching.md](docs/rules/branching.md) | Two long-lived branches; temporary ones are deleted once merged |
 
 Before spawning a reviewer agent (Explore, Plan, code-reviewer, devils-advocate,
 etc.), point it at `AGENTS.md`, this file, and the relevant ADRs — see
@@ -246,7 +246,9 @@ let server = McpServer::builder()
     .tool(Calculator::default())
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8000".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ### The two spec lanes cannot be built together

@@ -1,17 +1,19 @@
 //! Transport layer for the MCP client: the [`Transport`] trait and its HTTP and SSE implementations.
 
+use futures::StreamExt;
 use serde_json::Value;
 use std::collections::HashMap;
 use url::Url;
 
 use crate::error::{McpClientResult, TransportError};
 
+pub(crate) mod exchange;
 pub mod http;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 pub mod sse;
 
 pub use http::HttpTransport;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
 #[allow(deprecated)] // re-exported for unmigrated ≤2024-11-05 servers (SEP-2596)
 pub use sse::SseTransport;
 
@@ -114,15 +116,12 @@ pub trait Transport: Send + Sync {
 
     /// Opens a long-lived streaming request (2026-07-28 `subscriptions/listen`).
     ///
-    /// POSTs the request and returns a channel of the JSON payloads arriving on
-    /// the response's SSE stream, in order. Dropping the receiver closes the
-    /// stream (Streamable HTTP: closing the response stream IS cancellation).
+    /// POSTs the request and returns the JSON payloads arriving on the response's
+    /// SSE stream, in order. Dropping it closes the stream (Streamable HTTP:
+    /// closing the response stream IS cancellation).
     /// The default implementation is unsupported; only the Streamable HTTP
     /// transport overrides it.
-    async fn send_request_streaming(
-        &self,
-        _request: Value,
-    ) -> McpClientResult<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+    async fn send_request_streaming(&self, _request: Value) -> McpClientResult<MessageStream> {
         Err(crate::error::TransportError::Http(
             "this transport does not support streaming requests".to_string(),
         )
@@ -246,8 +245,26 @@ pub trait Transport: Send + Sync {
 /// Boxed [`Transport`] trait object.
 pub type BoxedTransport = Box<dyn Transport>;
 
-/// Receiver for server-initiated events.
-pub type EventReceiver = tokio::sync::mpsc::UnboundedReceiver<ServerEvent>;
+/// The messages of a streaming request's reply.
+#[cfg(not(target_arch = "wasm32"))]
+pub type MessageStream = futures::stream::BoxStream<'static, Value>;
+/// The messages of a streaming request's reply. A browser's reply body is not `Send`.
+#[cfg(target_arch = "wasm32")]
+pub type MessageStream = futures::stream::LocalBoxStream<'static, Value>;
+
+/// Server-initiated events, as they arrive.
+pub type EventReceiver = futures::stream::BoxStream<'static, ServerEvent>;
+
+/// What a transport puts in the channel, as an [`EventReceiver`].
+pub(crate) fn event_stream(
+    receiver: tokio::sync::mpsc::UnboundedReceiver<ServerEvent>,
+) -> EventReceiver {
+    futures::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|event| (event, receiver))
+    })
+    .fuse()
+    .boxed()
+}
 
 /// Events initiated by the server or the transport.
 #[derive(Debug, Clone)]
@@ -326,9 +343,11 @@ pub fn detect_transport_type(url_str: &str) -> McpClientResult<TransportType> {
     }
 }
 
-/// Factory for creating transport instances.
+/// Factory for creating transport instances, over reqwest.
+#[cfg(feature = "reqwest")]
 pub struct TransportFactory;
 
+#[cfg(feature = "reqwest")]
 impl TransportFactory {
     /// Creates a transport from a URL string, choosing the type with [`detect_transport_type`].
     ///
@@ -376,8 +395,22 @@ impl TransportFactory {
     }
 }
 
+/// Errors when `part`, which is built on reqwest, is used where there is no Tokio
+/// runtime to carry it.
+#[cfg(all(feature = "reqwest", not(target_arch = "wasm32")))]
+pub(crate) fn require_tokio(part: &str) -> crate::error::McpClientResult<()> {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        return Ok(());
+    }
+    Err(TransportError::Unsupported(format!(
+        "{part} needs the Tokio backend (turul-rt-tokio); on another backend give \
+         the client an HTTP client with `McpClientBuilder::http_client`"
+    ))
+    .into())
+}
+
 /// The error for an SSE transport on wasm32, where `SseTransport` is not compiled.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(feature = "reqwest", target_arch = "wasm32"))]
 fn sse_unsupported() -> crate::error::McpClientError {
     TransportError::ConnectionFailed(
         "the SSE transport is not available on wasm32; use HTTP".to_string(),

@@ -13,8 +13,11 @@
 //! [dependencies]
 //! turul-mcp-aws-lambda = "0.4"
 //! turul-mcp-server = "0.4"
-//! tokio = { version = "1", features = ["full"] }
+//! turul-rt = { version = "0.3", features = ["tokio"] }
 //! ```
+//!
+//! On 2026-07-28 the server runs inside a `turul-rt` runtime on its Tokio backend, and
+//! `handler()` fails outside one. On 2025-11-25, use `#[tokio::main]`.
 //!
 //! ```rust,no_run
 //! use turul_mcp_aws_lambda::LambdaMcpServerBuilder;
@@ -33,7 +36,7 @@
 //!     }
 //! }
 //!
-//! #[tokio::main]
+//! #[turul_rt::main(backend = "tokio")]
 //! async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 //!     let handler = LambdaMcpServerBuilder::new()
 //!         .tool(Greet::default())
@@ -75,6 +78,8 @@ pub mod builder;
 pub mod error;
 pub mod handler;
 pub mod prelude;
+#[cfg(feature = "protocol-2026-07-28")]
+mod rt;
 pub mod server;
 
 #[cfg(feature = "cors")]
@@ -155,7 +160,17 @@ fn classify_runtime_event(payload: serde_json::Value) -> RuntimeEventClassificat
     RuntimeEventClassification::UnrecognizedEvent
 }
 
-type StreamBody = http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>;
+/// The body of a streamed response.
+#[cfg(feature = "protocol-2025-11-25")]
+pub type LambdaStreamingBody =
+    http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>;
+
+/// The body of a streamed response.
+#[cfg(feature = "protocol-2026-07-28")]
+pub type LambdaStreamingBody =
+    http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, turul_http::BodyError>;
+
+type StreamBody = LambdaStreamingBody;
 type StreamResult =
     lambda_runtime::StreamResponse<http_body_util::BodyDataStream<EnsureOneFrame<StreamBody>>>;
 
@@ -495,8 +510,7 @@ where
 }
 
 /// Builds an empty 200 response for acknowledging completion invocations.
-fn empty_streaming_response()
--> http::Response<http_body_util::combinators::UnsyncBoxBody<bytes::Bytes, hyper::Error>> {
+fn empty_streaming_response() -> http::Response<LambdaStreamingBody> {
     use http_body_util::{BodyExt, Full};
     let body = Full::new(bytes::Bytes::new())
         .map_err(|e: std::convert::Infallible| match e {})
@@ -734,7 +748,11 @@ mod streaming_completion_tests {
 
     // ── handle_runtime_payload action-path tests ──
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_handle_completion_does_not_dispatch() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatched_clone = dispatched.clone();
@@ -761,7 +779,11 @@ mod streaming_completion_tests {
         assert_eq!(result.response.metadata_prelude.status_code, 200);
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_handle_unrecognized_does_not_dispatch() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatched_clone = dispatched.clone();
@@ -788,7 +810,11 @@ mod streaming_completion_tests {
         assert_eq!(result.response.metadata_prelude.status_code, 200);
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_handle_apigw_v1_dispatches() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatched_clone = dispatched.clone();
@@ -814,7 +840,11 @@ mod streaming_completion_tests {
         assert_eq!(result.event_type, "api_gateway_event");
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_handle_apigw_v2_dispatches() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatched_clone = dispatched.clone();
@@ -840,7 +870,11 @@ mod streaming_completion_tests {
         assert_eq!(result.event_type, "api_gateway_event");
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_handle_unrecognized_surfaces_distinct_event_type() {
         let result = handle_runtime_payload(
             json!({"unknown": true}),
@@ -936,7 +970,11 @@ mod streaming_completion_tests {
 
     // ── run_streaming_with dispatch tests ──
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_run_streaming_with_dispatches_apigw_events() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatched_clone = dispatched.clone();
@@ -1008,12 +1046,16 @@ mod streaming_completion_tests {
     /// Adapter-level: an `Empty::new()` body must still produce at least
     /// one data frame after passing through `into_lambda_stream_response`.
     /// This is the smallest possible repro of the production failure.
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_into_lambda_stream_response_empty_body_yields_data_frame() {
         use http_body_util::{BodyExt, Empty};
 
         let body = Empty::<bytes::Bytes>::new()
-            .map_err(|_: std::convert::Infallible| -> hyper::Error { unreachable!() })
+            .map_err(|_: std::convert::Infallible| -> _ { unreachable!() })
             .boxed_unsync();
         let response = http::Response::builder()
             .status(204)
@@ -1041,12 +1083,16 @@ mod streaming_completion_tests {
     /// what `run_streaming_with` wraps around the dispatch closure).
     /// Production failure repros here if (and only if) the adapter
     /// layer doesn't guarantee at least one data frame.
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_run_streaming_with_empty_body_dispatch_yields_data_frame() {
         let dispatch = |_req: lambda_http::Request| async move {
             use http_body_util::{BodyExt, Empty};
             let body = Empty::<bytes::Bytes>::new()
-                .map_err(|_: std::convert::Infallible| -> hyper::Error { unreachable!() })
+                .map_err(|_: std::convert::Infallible| -> _ { unreachable!() })
                 .boxed_unsync();
             let resp = http::Response::builder()
                 .status(204)
@@ -1081,13 +1127,17 @@ mod streaming_completion_tests {
 
     /// Negative control: a non-empty body must of course pass through.
     /// Catches a faulty fix that suppresses all data frames.
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_into_lambda_stream_response_non_empty_body_preserves_bytes() {
         use http_body_util::{BodyExt, Full};
 
         let payload = bytes::Bytes::from_static(b"hello");
         let body = Full::new(payload.clone())
-            .map_err(|_: std::convert::Infallible| -> hyper::Error { unreachable!() })
+            .map_err(|_: std::convert::Infallible| -> _ { unreachable!() })
             .boxed_unsync();
         let response = http::Response::builder().status(200).body(body).unwrap();
 
@@ -1102,7 +1152,11 @@ mod streaming_completion_tests {
         );
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_run_streaming_with_acks_completion_without_dispatch() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let dispatched_clone = dispatched.clone();

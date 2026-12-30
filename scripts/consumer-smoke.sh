@@ -64,7 +64,7 @@ turul-mcp-builders = "0.4"
 turul-mcp-protocol = "0.4"
 serde_json = "1"
 async-trait = "0.1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+turul-rt = { version = "0.0.1", features = ["tokio"] }
 TOML
 
 if [ "$PUBLISHED" = "0" ]; then
@@ -72,6 +72,8 @@ if [ "$PUBLISHED" = "0" ]; then
 
 # Pre-publish: resolve the turul crates from this working tree.
 [patch.crates-io]
+turul-rt = { path = "$REPO/.turul/turul-rt/crates/turul-rt" }
+turul-jwt-validator = { path = "$REPO/.turul/turul-jwt-validator" }
 turul-mcp-server = { path = "$REPO/crates/turul-mcp-server" }
 turul-mcp-derive = { path = "$REPO/crates/turul-mcp-derive" }
 turul-mcp-builders = { path = "$REPO/crates/turul-mcp-builders" }

@@ -9,6 +9,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use serde::{Deserialize, Serialize};
@@ -62,19 +64,16 @@ impl RenderTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("schema-fidelity-2026")
         .version("0.4.0")
         .tool(RenderTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -121,7 +120,7 @@ async fn post(
     resp.json().await.expect("json body")
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tools_list_carries_the_full_2020_12_schema() {
     let url = start_server().await;
     let body = post(
@@ -183,7 +182,7 @@ async fn tools_list_carries_the_full_2020_12_schema() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn structured_content_matches_the_advertised_output_schema() {
     let url = start_server().await;
     let body = post(

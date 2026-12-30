@@ -11,6 +11,7 @@ use turul_http_mcp_server::HttpMcpServer;
 
 const LIMIT: usize = 4096;
 
+#[cfg(feature = "protocol-2025-11-25")]
 async fn start_server() -> SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral");
     let addr = listener.local_addr().expect("local_addr");
@@ -21,6 +22,25 @@ async fn start_server() -> SocketAddr {
     tokio::spawn(async move {
         server.run().await.ok();
     });
+    addr
+}
+
+#[cfg(feature = "protocol-2026-07-28")]
+async fn start_server() -> SocketAddr {
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .expect("bind ephemeral");
+    let addr = listener.local_addr().expect("local_addr");
+    let handler = HttpMcpServer::builder()
+        .max_body_size(LIMIT)
+        .build()
+        .handler();
+    let mut server = turul_http::hyper::Server::builder()
+        .listener(listener)
+        .handler(handler)
+        .build()
+        .expect("serve");
+    turul_rt::RuntimeHandle::current().spawn(async move { server.failed().await });
     addr
 }
 
@@ -59,14 +79,22 @@ fn latest() -> &'static str {
     turul_http_mcp_server::McpProtocolVersion::LATEST.as_str()
 }
 
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn a_declared_length_over_the_limit_is_refused_before_the_body_ends() {
     let framing = format!("Content-Length: {}", 1024 * 1024 * 1024);
     let status = post_status(latest(), &framing, &vec![b' '; LIMIT + 1]).await;
     assert_eq!(status, 413);
 }
 
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn a_chunked_body_over_the_limit_is_refused_before_the_body_ends() {
     let mut body = format!("{:x}\r\n", LIMIT + 1).into_bytes();
     body.extend(vec![b' '; LIMIT + 1]);
@@ -77,7 +105,11 @@ async fn a_chunked_body_over_the_limit_is_refused_before_the_body_ends() {
 
 /// A body of exactly the limit is read and parsed: it is not JSON, so it is
 /// refused as malformed and not as too large.
-#[tokio::test]
+#[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+#[cfg_attr(
+    feature = "protocol-2026-07-28",
+    turul_rt::test(runtime = turul_rt_tokio::Runtime)
+)]
 async fn a_body_of_exactly_the_limit_is_read() {
     let framing = format!("Content-Length: {LIMIT}");
     let status = post_status(latest(), &framing, &vec![b' '; LIMIT]).await;

@@ -42,6 +42,9 @@ pub struct StreamManager {
     /// The last event id assigned; ids are per instance and never stored.
     #[cfg(feature = "protocol-2026-07-28")]
     last_event_id: std::sync::atomic::AtomicU64,
+    /// Where the server is in stopping.
+    #[cfg(feature = "protocol-2026-07-28")]
+    lifecycle: crate::lifecycle::Lifecycle,
 }
 
 /// Configuration for stream management
@@ -147,6 +150,8 @@ impl StreamManager {
         let instance_id = Uuid::now_v7().as_simple().to_string();
         debug!("Creating StreamManager instance: {}", instance_id);
         Self {
+            #[cfg(feature = "protocol-2026-07-28")]
+            lifecycle: crate::lifecycle::Lifecycle::default(),
             storage,
             connections: Arc::new(RwLock::new(HashMap::new())),
             subscriptions: Arc::new(RwLock::new(HashMap::new())),
@@ -249,9 +254,9 @@ impl StreamManager {
             }
 
             // Then stream real-time events from the dedicated channel
-            let mut keepalive_interval = tokio::time::interval(
-                tokio::time::Duration::from_secs(config.keepalive_interval_seconds)
-            );
+            let interval = std::time::Duration::from_secs(config.keepalive_interval_seconds);
+            // The first is due at once.
+            let mut keepalive = Box::pin(crate::rt::sleep(std::time::Duration::ZERO));
 
             loop {
                 tokio::select! {
@@ -270,7 +275,8 @@ impl StreamManager {
                     },
 
                     // Keep-alive pings (comment-style to preserve Last-Event-ID for resumability)
-                    _ = keepalive_interval.tick() => {
+                    _ = &mut keepalive => {
+                        keepalive.set(crate::rt::sleep(interval));
                         let keepalive_event = SseEvent {
                             id: 0, // Will be ignored - comment-style keepalives don't have id field
                             timestamp: chrono::Utc::now().timestamp_millis() as u64,
@@ -346,6 +352,13 @@ impl StreamManager {
                 conns.len()
             );
         }
+    }
+
+    /// Returns where the server is in stopping.
+    #[cfg(feature = "protocol-2026-07-28")]
+    #[doc(hidden)]
+    pub fn lifecycle(&self) -> &crate::lifecycle::Lifecycle {
+        &self.lifecycle
     }
 
     /// Register a streaming connection to receive events for a session (public API for POST streaming)

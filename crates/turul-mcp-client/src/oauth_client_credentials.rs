@@ -28,7 +28,7 @@
 //!         ClientCredentials::client_secret("https://auth.example.com", "my-client", secret)
 //!             .with_scope("mcp:read"),
 //!     )
-//!     .build();
+//!     .build()?;
 //! # let _ = client;
 //! # Ok(())
 //! # }

@@ -144,11 +144,10 @@ impl McpTool for ApprovalTool {
 }
 
 async fn start_server() -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("ext-tasks-client-e2e")
         .version("0.4.0")
@@ -157,12 +156,10 @@ async fn start_server() -> String {
         .ext_task_tool(ApprovalTool::new())
         .ext_task_tool(FailingTool::new())
         .ext_task_tool_required(SlowRequiredTool::new())
-        .bind_address(format!("127.0.0.1:{port}").parse().unwrap())
         .build()
         .expect("build server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -252,11 +249,10 @@ impl McpTool for FailingTool {
 /// A server whose retention sweep runs aggressively, so a test can observe it
 /// firing instead of assuming it was started.
 async fn start_server_with_sweep() -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("ext-tasks-client-e2e-sweep")
         .version("0.4.0")
@@ -271,12 +267,10 @@ async fn start_server_with_sweep() -> String {
             Duration::from_millis(150),
         )
         .ext_task_tool(ApprovalTool::new())
-        .bind_address(format!("127.0.0.1:{port}").parse().unwrap())
         .build()
         .expect("build server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -494,11 +488,10 @@ impl StoreKind {
 
 /// A server on `kind`, carrying every fixture tool the suite needs.
 async fn start_server_on(kind: StoreKind) -> String {
-    let port = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
+    let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("ext-tasks-client-e2e")
         .version("0.4.0")
@@ -512,12 +505,10 @@ async fn start_server_on(kind: StoreKind) -> String {
             GatherThenTaskTool::new(),
             ExtTaskElection::required().with_mrtr_first(),
         )
-        .bind_address(format!("127.0.0.1:{port}").parse().unwrap())
         .build()
         .expect("build server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -547,7 +538,7 @@ async fn connect(url: &str, declare: bool) -> McpClient {
 /// measuring the clamp and would be flaky besides. What matters at this
 /// boundary is that the server actually sends a usable value — a client cannot
 /// honour a hint that never arrives.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn task_outcome_polls_to_completion() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -584,7 +575,7 @@ async fn task_outcome_polls_to_completion() {
 
 /// Undeclared client: the SAME tool completes synchronously — and the strict
 /// The parser stays intact (the sync result is an ordinary CallToolResult).
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn undeclared_client_gets_synchronous_outcome() {
     let url = start_server().await;
     let client = connect(&url, false).await;
@@ -605,7 +596,7 @@ async fn undeclared_client_gets_synchronous_outcome() {
 
 /// input_required → task_update → completion, all through the typed client
 /// surface.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn task_update_resumes_an_input_required_task() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -651,7 +642,7 @@ async fn task_update_resumes_an_input_required_task() {
 }
 
 /// task_cancel flips a working task to cancelled.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn task_cancel_reaches_cancelled() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -680,7 +671,7 @@ async fn task_cancel_reaches_cancelled() {
 /// (reqwest appends). This inspects the wire directly (a real server reads
 /// `Mcp-Name` via `.get()` and would silently take the first, hiding the
 /// duplicate).
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn call_tool_or_task_emits_exactly_one_encoded_mcp_name_header() {
     use wiremock::matchers::{body_partial_json, method};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -781,7 +772,7 @@ async fn call_tool_or_task_emits_exactly_one_encoded_mcp_name_header() {
 /// declared the extension, with -32021 MissingRequiredClientCapability. It
 /// must NOT quietly run synchronously — that would hand the caller a result
 /// from a tool the server was told to run asynchronously.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn required_task_tool_refuses_an_undeclared_client() {
     let url = start_server().await;
     let client = connect(&url, false).await;
@@ -799,7 +790,7 @@ async fn required_task_tool_refuses_an_undeclared_client() {
 
 /// A tool error becomes a `failed` task carrying the JSON-RPC error, not a
 /// completed task with an error-shaped result.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn a_failing_tool_reaches_the_failed_status() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -831,7 +822,7 @@ async fn a_failing_tool_reaches_the_failed_status() {
 
 /// An unknown task id is an error, and — per the State Handle Hijacking
 /// guidance — indistinguishable from someone else's task.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn an_unknown_task_id_is_an_error() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -846,7 +837,7 @@ async fn an_unknown_task_id_is_an_error() {
 /// and the round stays open. Pinned end to end because the decision only
 /// makes sense from the client's side — an error here would tell the client
 /// nothing it could act on. (See the store's `provide_input` contract.)
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn an_inert_input_key_acks_and_leaves_the_round_open() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -893,7 +884,7 @@ async fn an_inert_input_key_acks_and_leaves_the_round_open() {
 
 /// The other half: a malformed response for a key the task IS waiting on
 /// blocks the round, so it errors.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn a_malformed_response_for_an_outstanding_key_errors() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -926,7 +917,7 @@ async fn a_malformed_response_for_an_outstanding_key_errors() {
 
 /// Cancelling an already-terminal task acks rather than erroring — the ack-only
 /// design means a client retrying a cancel is not punished for it.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn cancelling_an_already_terminal_task_still_acks() {
     let url = start_server().await;
     let client = connect(&url, true).await;
@@ -955,7 +946,7 @@ async fn cancelling_an_already_terminal_task_still_acks() {
 /// parked task must therefore be reaped into `failed` with no client action at
 /// all. Without the builder wiring the task sits in `input_required` forever
 /// and this times out.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn the_retention_sweep_reaps_an_abandoned_task() {
     let url = start_server_with_sweep().await;
     let client = connect(&url, true).await;
@@ -1074,29 +1065,29 @@ async fn await_status(client: &McpClient, task_id: &str, want: TaskStatus) {
     panic!("task {task_id} never reached {want:?}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn full_lifecycle_in_memory() {
     full_lifecycle_on(StoreKind::InMemory).await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn full_lifecycle_sqlite() {
     full_lifecycle_on(StoreKind::Sqlite).await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn full_lifecycle_postgres() {
     full_lifecycle_on(StoreKind::Postgres).await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn full_lifecycle_dynamodb() {
     full_lifecycle_on(StoreKind::DynamoDb).await;
 }
 
 /// Every backend must be reachable — a build that quietly tested fewer stores
 /// than it claims is the failure this whole effort exists to prevent.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn every_backend_is_actually_exercised() {
     assert_eq!(
         StoreKind::all().len(),
@@ -1109,7 +1100,7 @@ async fn every_backend_is_actually_exercised() {
 /// taskId; only round 2 mints the task. The client's `call_tool_or_task` must
 /// surface the first round as a non-task outcome, or a caller would wait for
 /// a task handle that is never coming.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn mrtr_round_one_is_not_a_task_and_round_two_is() {
     let url = start_server_on(StoreKind::InMemory).await;
     let mut config = ClientConfig::default();
@@ -1160,7 +1151,7 @@ async fn mrtr_round_one_is_not_a_task_and_round_two_is() {
 /// Partial fulfilment through the client: answering one of two questions
 /// leaves the round open AND drops the answered key, so the client is not
 /// asked the same thing twice.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn a_partial_round_drops_the_answered_key() {
     let url = start_server_on(StoreKind::InMemory).await;
     let client = connect(&url, true).await;
@@ -1217,7 +1208,7 @@ async fn a_partial_round_drops_the_answered_key() {
 
 /// Task ids are bearer tokens (Security Best Practices, "State Handle
 /// Hijacking"), so they must not be guessable or sequential.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn task_ids_are_unguessable_and_distinct() {
     let url = start_server_on(StoreKind::InMemory).await;
     let client = connect(&url, true).await;
@@ -1247,7 +1238,7 @@ async fn task_ids_are_unguessable_and_distinct() {
 
 /// `server/discover` must advertise the extension when a store is configured
 /// — the client uses that to decide whether to declare it at all.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn discover_advertises_the_tasks_extension_to_the_client() {
     let url = start_server_on(StoreKind::InMemory).await;
     let client = connect(&url, true).await;
@@ -1268,7 +1259,7 @@ async fn discover_advertises_the_tasks_extension_to_the_client() {
 /// dropped response does routinely — must ack, not error. It works because an
 /// answered key is removed from `inputRequests`, so on the retry it is simply
 /// no longer outstanding and takes the same inert path.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn resending_an_already_satisfied_key_is_ignored_not_rejected() {
     let url = start_server_on(StoreKind::InMemory).await;
     let client = connect(&url, true).await;

@@ -1,6 +1,8 @@
 //! Macros resolve through `turul_mcp_server` alone: nothing here imports
 //! `turul_mcp_protocol`, `turul_mcp_builders`, `serde_json` or `async_trait`.
 
+mod support;
+
 use turul_mcp_server::JsonRpcHandler;
 use turul_mcp_server::prelude::*;
 
@@ -22,7 +24,7 @@ impl Greet {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn prelude_alone_registers_macro_tools() {
     McpServer::builder()
         .name("prelude-only")

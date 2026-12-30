@@ -3,9 +3,8 @@
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use http_body_util::{BodyExt, Empty, Full};
 use hyper::{Method, Request, Response, StatusCode};
-use turul_http_mcp_server::{RouteBody, RouteHandler};
+use turul_http_mcp_server::{RouteBody, RouteHandler, route_body};
 use turul_mcp_ext_server_card::v1::{MEDIA_TYPE, ServerCard, ServerCardDocument};
 use turul_mcp_protocol::initialize::Implementation;
 
@@ -131,9 +130,7 @@ impl ServerCardRoute {
 }
 
 fn empty() -> RouteBody {
-    Empty::<Bytes>::new()
-        .map_err(|never| match never {})
-        .boxed_unsync()
+    route_body(Bytes::new())
 }
 
 #[async_trait]
@@ -154,9 +151,7 @@ impl RouteHandler for ServerCardRoute {
                 let body = if method == Method::HEAD {
                     empty()
                 } else {
-                    Full::new(Bytes::copy_from_slice(self.document.body()))
-                        .map_err(|never| match never {})
-                        .boxed_unsync()
+                    route_body(Bytes::copy_from_slice(self.document.body()))
                 };
                 self.cached(StatusCode::OK)
                     .header("Content-Type", MEDIA_TYPE)

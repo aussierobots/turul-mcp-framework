@@ -8,6 +8,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::sync::Arc;
@@ -19,7 +21,7 @@ use turul_mcp_server::prelude::*;
 
 /// Server with one slow tool that flips `completed` only if it runs to the end.
 async fn start_server(completed: Arc<AtomicBool>) -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let slow_tool = ToolBuilder::new("slow")
         .description("Sleeps, then records completion")
@@ -27,7 +29,7 @@ async fn start_server(completed: Arc<AtomicBool>) -> String {
         .execute(move |_args| {
             let completed = completed.clone();
             async move {
-                tokio::time::sleep(Duration::from_millis(1200)).await;
+                crate::support::sleep(Duration::from_millis(1200)).await;
                 completed.store(true, Ordering::SeqCst);
                 Ok(serde_json::json!({ "result": 1.0 }))
             }
@@ -39,13 +41,10 @@ async fn start_server(completed: Arc<AtomicBool>) -> String {
         .name("cancel-2026-test")
         .version("0.4.0")
         .tool(slow_tool)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -85,7 +84,7 @@ fn request(client: &reqwest::Client, url: &str) -> reqwest::RequestBuilder {
 }
 
 /// Control: an undisturbed request runs the tool to completion.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn undisturbed_request_completes_the_tool() {
     let completed = Arc::new(AtomicBool::new(false));
     let url = start_server(completed.clone()).await;
@@ -101,7 +100,7 @@ async fn undisturbed_request_completes_the_tool() {
 
 /// Closing the SSE response stream mid-execution MUST cancel the request:
 /// the server stops work (the tool never reaches its completion line).
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn client_disconnect_cancels_the_in_flight_request() {
     let completed = Arc::new(AtomicBool::new(false));
     let url = start_server(completed.clone()).await;
@@ -132,7 +131,7 @@ async fn client_disconnect_cancels_the_in_flight_request() {
 /// cancellation MECHANISM is closing the response stream; request ids are
 /// per-client on the stateless lane. "Invalid cancellation notifications
 /// SHOULD be ignored."
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn inbound_cancelled_notification_is_accepted_and_ignored() {
     let completed = Arc::new(AtomicBool::new(false));
     let url = start_server(completed.clone()).await;

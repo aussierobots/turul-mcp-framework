@@ -78,7 +78,9 @@ impl EchoTool {
 }
 
 async fn start_2026_server() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
 
     let server = McpServer::builder()
@@ -86,13 +88,11 @@ async fn start_2026_server() -> String {
         .version("0.4.0")
         .tool(RenderTool::default())
         .tool(EchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
@@ -105,7 +105,7 @@ async fn start_2026_server() -> String {
     url
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn list_tools_survives_a_property_level_one_of_and_keeps_the_tool_callable() {
     let url = start_2026_server().await;
 
@@ -158,7 +158,7 @@ async fn list_tools_survives_a_property_level_one_of_and_keeps_the_tool_callable
 }
 
 /// The paginated variant shares the remap and must survive the same input.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn list_tools_paginated_survives_a_property_level_one_of() {
     let url = start_2026_server().await;
 

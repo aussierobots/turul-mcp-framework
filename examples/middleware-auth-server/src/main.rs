@@ -135,7 +135,7 @@ impl WhoAmITool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> McpResult<()> {
     let args = Args::parse();
 
@@ -171,7 +171,6 @@ async fn main() -> McpResult<()> {
         .middleware(Arc::new(AuthMiddleware::new()))
         // Register tools that can access session state
         .tool(WhoAmITool::default())
-        .bind_address(bind_address)
         .build()?;
 
     tracing::info!("Server listening on http://localhost:{}/mcp", args.port);
@@ -186,5 +185,8 @@ async fn main() -> McpResult<()> {
         "    -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{{\"_meta\":{{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientInfo\":{{\"name\":\"test\",\"version\":\"1.0\"}},\"io.modelcontextprotocol/clientCapabilities\":{{}}}}}}}}'"
     );
 
-    server.run().await
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind(bind_address).await?)
+        .await?;
+    Err(McpError::IoError(running.failed().await))
 }

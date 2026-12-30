@@ -592,7 +592,7 @@ impl McpResource for SystemStatusResource {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -610,7 +610,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .resource(ConfigurationResource)
         .resource(DatabaseSchemaResource)
         .resource(SystemStatusResource)
-        .bind_address("127.0.0.1:8041".parse()?)
         .build()?;
 
     info!("Development resource server running at: http://127.0.0.1:8041/mcp");
@@ -626,6 +625,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("  - file:///status/system.json (application/json) generated system health metrics");
     info!("External data files: data/api_docs.md, data/app_config.json, data/database_schema.sql");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8041".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

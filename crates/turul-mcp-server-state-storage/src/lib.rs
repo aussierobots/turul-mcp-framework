@@ -79,3 +79,11 @@ pub use postgres::{PostgresServerStateConfig, PostgresServerStateStorage};
 
 #[cfg(feature = "dynamodb")]
 pub use dynamodb::{DynamoDbServerStateConfig, DynamoDbServerStateStorage};
+
+/// Why `store` cannot be used here: it needs a Tokio runtime and there is none.
+#[cfg(any(feature = "sqlite", feature = "postgres", feature = "dynamodb"))]
+fn needs_tokio(store: &str) -> Option<String> {
+    tokio::runtime::Handle::try_current()
+        .is_err()
+        .then(|| format!("{store} needs the Tokio backend (turul-rt-tokio)"))
+}

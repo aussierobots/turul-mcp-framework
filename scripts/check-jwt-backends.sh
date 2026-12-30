@@ -16,7 +16,7 @@ only_backend() {
 }
 
 CLIENT_RC="-p turul-mcp-client --no-default-features --features http,sse,client-bilingual,oauth-client-credentials,rust_crypto"
-OAUTH_RC="-p turul-mcp-oauth --no-default-features --features protocol-2026-07-28,rust_crypto"
+OAUTH_RC="-p turul-mcp-oauth --no-default-features --features protocol-2026-07-28,jwks,rust_crypto"
 E2E_RC="-p turul-oauth-client-e2e --no-default-features --features rust_crypto"
 
 only_backend aws_lc_rs -p turul-mcp-oauth
@@ -36,4 +36,4 @@ cargo test $E2E_RC
 cargo test $OAUTH_RC
 cargo test $CLIENT_RC
 # With no backend the crate still compiles for its types, and refuses to validate.
-cargo test -p turul-mcp-oauth --no-default-features --features protocol-2026-07-28 --lib -- --exact jwt::tests::no_backend_is_refused_at_setup
+cargo test -p turul-mcp-oauth --no-default-features --features protocol-2026-07-28,jwks --lib -- --exact jwt::tests::no_backend_is_refused_at_setup

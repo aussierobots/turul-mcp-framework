@@ -516,7 +516,7 @@ Please provide detailed, actionable recommendations:"#,
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -543,7 +543,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .prompt(code_generation)
         .prompt(code_review)
         .prompt(architecture_guidance)
-        .bind_address("127.0.0.1:8006".parse()?)
         .build()?;
 
     info!("🚀 Real MCP prompts server running at: http://127.0.0.1:8006/mcp");
@@ -557,6 +556,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("💡 Prompts are rendered with proper template substitution and validation");
     info!("💡 This demonstrates actual MCP protocol prompt implementation");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8006".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

@@ -361,20 +361,25 @@ struct ListenRegistration {
 impl Drop for ListenRegistration {
     fn drop(&mut self) {
         // Without a runtime there is nothing left to deliver to.
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+        if let Some(runtime) = turul_rt_core::RuntimeHandle::try_current() {
             let streams = Arc::clone(&self.streams);
             let session_id = std::mem::take(&mut self.session_id);
             let connection_id = std::mem::take(&mut self.connection_id);
-            runtime.spawn(async move {
+            drop(runtime.spawn(async move {
                 streams
                     .unregister_connection(&session_id, &connection_id)
                     .await;
-            });
+            }));
         }
     }
 }
 
 impl StreamableHttpHandler {
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn stream_manager(&self) -> Arc<crate::StreamManager> {
+        Arc::clone(&self.stream_manager)
+    }
+
     /// Creates a handler from the server configuration, JSON-RPC dispatcher, session storage, stream manager, advertised server capabilities, middleware stack and optional tool fingerprint.
     pub fn new(
         config: Arc<ServerConfig>,
@@ -891,7 +896,24 @@ impl StreamableHttpHandler {
 
         // Parse request body (still need to collect for JSON-RPC parsing)
         let limit = self.config.max_body_size;
-        let body_bytes = match read_body(req.into_body(), limit).await {
+        #[cfg(feature = "protocol-2025-11-25")]
+        let read = read_body(req.into_body(), limit).await;
+        // A request still arriving when the server begins to shut down is not waited for.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let read = tokio::select! {
+            biased;
+            read = read_body(req.into_body(), limit) => read,
+            () = self.stream_manager.lifecycle().shutting_down() => {
+                return crate::lifecycle::refusal().map(|body| {
+                    Full::new(body)
+                        .map_err(|never| match never {})
+                        .boxed_unsync()
+                });
+            }
+        };
+        #[cfg(feature = "protocol-2026-07-28")]
+        let _answering = self.stream_manager.lifecycle().enter();
+        let body_bytes = match read {
             Ok(bytes) => bytes,
             Err(ReadBodyError::TooLarge) => {
                 warn!("Streaming POST request body exceeds {limit} bytes");
@@ -1092,14 +1114,17 @@ impl StreamableHttpHandler {
                 JsonRpcMessage::Notification(notification) => {
                     // Sessionless ping notification: dispatch and return 202 Accepted
                     let dispatcher = Arc::clone(&self.dispatcher);
-                    tokio::spawn(async move {
+                    let work = async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(notification, None)
                             .await
                         {
                             error!("Failed to process sessionless ping notification: {}", e);
                         }
-                    });
+                    };
+                    #[cfg(feature = "protocol-2026-07-28")]
+                    let work = self.stream_manager.lifecycle().run(work);
+                    crate::rt::spawn(work);
 
                     Response::builder()
                         .status(StatusCode::ACCEPTED)
@@ -1625,7 +1650,7 @@ impl StreamableHttpHandler {
                         );
                     }
                 } else {
-                    tokio::spawn(async move {
+                    let work = async move {
                         if let Err(e) = dispatcher
                             .handle_notification_with_context(
                                 notification_clone,
@@ -1635,7 +1660,10 @@ impl StreamableHttpHandler {
                         {
                             error!("Failed to process notification: {}", e);
                         }
-                    });
+                    };
+                    #[cfg(feature = "protocol-2026-07-28")]
+                    let work = self.stream_manager.lifecycle().run(work);
+                    crate::rt::spawn(work);
                 }
 
                 // Return 202 Accepted with MCP headers. The stateless 2026 core
@@ -1827,6 +1855,20 @@ impl StreamableHttpHandler {
         // The subscription id is the JSON-RPC id of the listen request, a string or a number.
         let subscription_id = serde_json::json!(request.id);
 
+        // The result that closes the subscription when the server does.
+        let result = turul_mcp_protocol::subscriptions::SubscriptionsListenResultResponse {
+            jsonrpc: "2.0".to_string(),
+            id: subscription_id.clone(),
+            result: turul_mcp_protocol::subscriptions::SubscriptionsListenResult::new(
+                request.id.clone(),
+            ),
+        };
+        let closing_frame = format!(
+            "event: message\ndata: {}\n\n",
+            serde_json::to_string(&result).unwrap_or_else(|_| "{}".to_string())
+        );
+        let closing = self.stream_manager.lifecycle().shutting_down();
+
         // Acknowledgement — wire-complete JSON-RPC notification, first frame.
         let mut ack_params = std::collections::HashMap::new();
         let mut honored_value = serde_json::to_value(&honored).unwrap_or_default();
@@ -1913,7 +1955,11 @@ impl StreamableHttpHandler {
         let ack_stream = tokio_stream::once(Ok::<_, hyper::Error>(http_body::Frame::data(
             Bytes::from(ack_frame),
         )));
-        let body = StreamBody::new(ack_stream.chain(live));
+        let live = futures::StreamExt::take_until(live, closing);
+        let result_stream = tokio_stream::once(Ok::<_, hyper::Error>(http_body::Frame::data(
+            Bytes::from(closing_frame),
+        )));
+        let body = StreamBody::new(ack_stream.chain(live).chain(result_stream));
 
         Response::builder()
             .status(StatusCode::OK)
@@ -2010,6 +2056,14 @@ impl StreamableHttpHandler {
                 {
                     StatusCode::BAD_REQUEST
                 }
+                // Refused, or cut off, by a shutdown.
+                turul_rpc::JsonRpcResponse::Error(err)
+                    if err.error.code == -32603
+                        && err.error.message == crate::lifecycle::SHUTTING_DOWN
+                        && self.stream_manager.lifecycle().is_shutting_down() =>
+                {
+                    StatusCode::SERVICE_UNAVAILABLE
+                }
                 _ => StatusCode::OK,
             };
             let body_json = serde_json::to_string(&response).unwrap_or_else(|_| "{}".to_string());
@@ -2058,7 +2112,7 @@ impl StreamableHttpHandler {
                 let connection_id_clone = connection_id.clone();
                 let stream_manager_clone = Arc::clone(&self.stream_manager);
 
-                tokio::spawn(async move {
+                crate::rt::spawn(async move {
                     debug!(
                         "Starting progress forwarding task for session: {}",
                         session_id_clone
@@ -2166,7 +2220,11 @@ impl StreamableHttpHandler {
         let headers = context.headers.clone();
         let self_clone = self.clone();
 
-        tokio::spawn(async move {
+        #[cfg(feature = "protocol-2026-07-28")]
+        let answering = self.stream_manager.lifecycle().enter();
+        crate::rt::spawn(async move {
+            #[cfg(feature = "protocol-2026-07-28")]
+            let _answering = answering;
             debug!(
                 "Spawning streaming task for request ID: {:?}, wants_sse: {}",
                 request_id, wants_sse
@@ -2250,25 +2308,25 @@ impl StreamableHttpHandler {
                             // CRITICAL: Wait for progress task to complete and drop its sender_clone
                             // This ensures both senders are dropped before the stream tries to close
                             if let Some(completion_rx) = completion_rx {
-                                match tokio::time::timeout(
-                                    tokio::time::Duration::from_millis(100),
+                                match crate::rt::timeout(
+                                    std::time::Duration::from_millis(100),
                                     completion_rx,
                                 )
                                 .await
                                 {
-                                    Ok(Ok(())) => {
+                                    Some(Ok(())) => {
                                         debug!(
                                             "🔍 Main task: progress task completed successfully for request: {:?}",
                                             request_id
                                         );
                                     }
-                                    Ok(Err(_)) => {
+                                    Some(Err(_)) => {
                                         debug!(
                                             "🔍 Main task: progress task completion signal dropped for request: {:?}",
                                             request_id
                                         );
                                     }
-                                    Err(_) => {
+                                    None => {
                                         debug!(
                                             "🔍 Main task: progress task completion timeout for request: {:?}",
                                             request_id
@@ -2422,9 +2480,31 @@ impl StreamableHttpHandler {
         turul_rpc::JsonRpcResponse,
         Option<crate::middleware::SessionInjection>,
     ) {
-        let (response, injection) = self
-            .run_middleware_and_dispatch_inner(request, headers, session, pre_session_extensions)
-            .await;
+        #[cfg(feature = "protocol-2026-07-28")]
+        let id = request.id.clone();
+        let dispatch = self.run_middleware_and_dispatch_inner(
+            request,
+            headers,
+            session,
+            pre_session_extensions,
+        );
+        #[cfg(feature = "protocol-2025-11-25")]
+        let (response, injection) = dispatch.await;
+        // A request still running when the server stops is dropped, and says so.
+        #[cfg(feature = "protocol-2026-07-28")]
+        let (response, injection) = tokio::select! {
+            biased;
+            () = self.stream_manager.lifecycle().stopped() => (
+                turul_rpc::JsonRpcResponse::Error(turul_rpc::JsonRpcError::new(
+                    Some(id),
+                    turul_rpc::error::JsonRpcErrorObject::internal_error(Some(
+                        crate::lifecycle::SHUTTING_DOWN.to_string(),
+                    )),
+                )),
+                None,
+            ),
+            answered = dispatch => answered,
+        };
         #[cfg(feature = "protocol-2026-07-28")]
         let response = self.stamp_server_info(response);
         (response, injection)
@@ -2984,7 +3064,7 @@ mod listen_registration_tests {
         });
     }
 
-    #[tokio::test]
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
     async fn dropping_an_unread_response_removes_both_entries() {
         let (handler, streams) = handler();
         let (request, context) = listen_request();

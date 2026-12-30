@@ -96,7 +96,7 @@ impl McpTool for CalculatorAddTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -111,9 +111,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "Add two numbers using fully manual implementation (Level 4 - Maximum Control)",
         )
         .tool(CalculatorAddTool) // No constructor needed
-        .bind_address("127.0.0.1:8646".parse()?)
         .build()?;
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8646".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

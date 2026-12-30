@@ -123,7 +123,7 @@ fn verification(err: McpClientError) -> String {
 }
 
 /// C-1 (:67): no `skills/*` request goes out unless the server declared the extension.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c1_methods_refuse_without_declaration() {
     let server = peer(false, entry(), &[]).await;
     let c = client(&server).await;
@@ -144,7 +144,7 @@ async fn c1_methods_refuse_without_declaration() {
 }
 
 /// C-2 (:231): an entry whose `resources` is neither an array nor "dynamic" is not loaded.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c2_invalid_resources_entry_rejected() {
     let mut bad = entry();
     bad["resources"] = json!("static");
@@ -155,7 +155,7 @@ async fn c2_invalid_resources_entry_rejected() {
 }
 
 /// C-3 (:229, :482): verified bytes come back for text and blob content.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c3_verified_bytes_returned() {
     let bin = vec![0u8, 1, 2, 255];
     let e = SkillEntry::from_files(
@@ -194,7 +194,7 @@ async fn c3_verified_bytes_returned() {
 }
 
 /// C-3 (:229): a read whose length differs from `size` is a verification failure.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c3_size_mismatch_refused() {
     let server = peer(
         true,
@@ -209,7 +209,7 @@ async fn c3_size_mismatch_refused() {
 }
 
 /// C-3 (:482-483): same length, different bytes — the digest catches it.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c3_digest_mismatch_refused() {
     let server = peer(true, entry(), &[(GUIDE_URI, text(GUIDE_URI, "# Gxide\n"))]).await;
     let c = client(&server).await;
@@ -219,7 +219,7 @@ async fn c3_digest_mismatch_refused() {
 }
 
 /// C-4 (:491-492): a URI not in the held entry is refused before any request.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c4_unlisted_uri_refused_without_request() {
     let server = peer(true, entry(), &[]).await;
     let c = client(&server).await;
@@ -238,7 +238,7 @@ async fn c4_unlisted_uri_refused_without_request() {
 
 /// C-5 (:496-497): an entry whose frontmatter disagrees with the fetched
 /// SKILL.md is not loaded, even though the bytes match their digest.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c5_frontmatter_discrepancy_refused() {
     let mut lying = entry();
     lying["frontmatter"]["description"] = json!("Something else.");
@@ -250,7 +250,7 @@ async fn c5_frontmatter_discrepancy_refused() {
 }
 
 /// C-5: a typed value both YAML schemas agree on verifies.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c5_typed_frontmatter_verifies() {
     let md = "---\nname: demo\ndescription: Does demo.\nversion: 1.0\n---\n";
     let digest = SkillResource::of(SKILL_URI.into(), md.as_bytes());
@@ -267,7 +267,7 @@ async fn c5_typed_frontmatter_verifies() {
 
 /// C-5: a value YAML 1.1 and 1.2 read differently cannot be
 /// verified and fails closed.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c5_schema_disagreement_fails_closed() {
     let md = "---\nname: demo\ndescription: Does demo.\nflag: yes\n---\n";
     let digest = SkillResource::of(SKILL_URI.into(), md.as_bytes());
@@ -284,7 +284,7 @@ async fn c5_schema_disagreement_fails_closed() {
 }
 
 /// C-6 (:503): listing and getting retrieve no file.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c6_list_and_get_never_read_resources() {
     let server = peer(true, entry(), &[]).await;
     let c = client(&server).await;
@@ -300,7 +300,7 @@ async fn c6_list_and_get_never_read_resources() {
 }
 
 /// C-7 (:231): a "dynamic" entry offers no integrity and is declined.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c7_dynamic_entry_declined() {
     let mut dynamic = entry();
     dynamic["resources"] = json!("dynamic");
@@ -318,7 +318,7 @@ async fn c7_dynamic_entry_declined() {
 
 /// End to end against the real server: list every skill, get one, and fetch
 /// every manifest file with full verification.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn e2e_real_server_list_get_fetch() {
     use turul_mcp_server::ext_skills::SkillCatalog;
     use turul_mcp_server::prelude::*;
@@ -342,16 +342,18 @@ async fn e2e_real_server_list_get_fetch() {
             )
             .unwrap();
     }
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
     let port = listener.local_addr().unwrap().port();
     let server = McpServer::builder()
         .name("skills-e2e")
         .version("0.0.0")
         .with_ext_skills(catalog)
-        .listener(listener)
         .build()
         .unwrap();
-    tokio::spawn(async move { server.run().await.ok() });
+    let mut running = server.serve(listener).await.expect("serve");
+    tokio::spawn(async move { running.failed().await });
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let c = McpClient::new(
@@ -416,7 +418,7 @@ async fn directory_peer(settings: Value, children: Value) -> MockServer {
 }
 
 /// C-8 (:64): no `resources/directory/read` unless `directoryRead: true` was declared.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c8_directory_read_refused_without_declaration() {
     let server = directory_peer(json!({}), json!([])).await;
     let c = client(&server).await;
@@ -432,7 +434,7 @@ async fn c8_directory_read_refused_without_declaration() {
 }
 
 /// C-8: with `directoryRead: true`, the call returns the direct children.
-#[tokio::test]
+#[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
 async fn c8_directory_read_lists_children() {
     let children = json!([
         { "uri": "skill://demo/SKILL.md", "name": "demo", "mimeType": "text/markdown" },

@@ -165,7 +165,7 @@ async fn weather_view() -> McpResult<Vec<ResourceContent>> {
     })])
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -199,10 +199,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(WeatherTool::new())
         .tool(refresh)
         .resource_fn(weather_view)
-        .bind_address("127.0.0.1:8660".parse()?)
         .build()?;
 
     tracing::info!("MCP Apps server at http://127.0.0.1:8660/mcp");
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8660".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

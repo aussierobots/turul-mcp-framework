@@ -105,7 +105,7 @@ impl ProgressWorkerTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mut port: u16 = 52940;
@@ -121,8 +121,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .resource(BlobResource)
         .resource(SlowResource)
         .tool(ProgressWorkerTool::default())
-        .bind_address(format!("127.0.0.1:{port}").parse()?)
         .build()?;
-    server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], port).into()).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }

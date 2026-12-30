@@ -51,6 +51,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
@@ -62,6 +64,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       # The full workspace debug build (all test binaries) overflows the
       # default runner disk — three runs died on "No space left on device"
       # with lld Bus errors. Drop the preinstalled SDKs we never use.
@@ -139,8 +143,20 @@ jobs:
         run: cargo test -p turul-mcp-client --features ext-apps --test ext_apps_client_2026
       - name: 2026 client example (pairs with minimal-server)
         run: cargo build -p streamable-http-client
+      - name: Benchmark harness clippy (not in default-members)
+        run: cargo clippy -p turul-mcp-bench --bins -- -D warnings
       - name: Client-using examples (not in default-members)
         run: cargo build -p mrtr-elicitation-server -p bilingual-fleet-client -p ext-tasks-server --bins
+      - name: Parts that need Tokio refuse another backend
+        run: |
+          for store in session task server-state; do
+            cargo test -p "turul-mcp-$store-storage" --features sqlite,postgres,dynamodb --test needs_tokio
+          done
+          cargo test -p turul-mcp-client --features oauth-client-credentials --test needs_tokio
+      - name: Server wire suites on the turul-rt native backend
+        env:
+          TURUL_TEST_BACKEND: native
+        run: cargo test -p turul-mcp-server --features ext-tasks,dynamic-tools,ext-skills,ext-server-card --tests
       - name: Tasks extension (SEP-2663, opt-in feature)
         run: cargo test -p turul-mcp-server --no-default-features --features http,sse,ext-tasks --test ext_tasks_2026
       - name: Skills extension (SEP-2640, opt-in feature)
@@ -194,6 +210,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -219,10 +237,10 @@ jobs:
           # Tests, not builds. These two feature sets select different #[cfg]
           # dispatch arms from the bilingual default, so compiling them proves
           # nothing about the code a single-spec consumer actually runs.
-          cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2025-11-25-only
-          cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2026-07-28-only
-          cargo build  -p turul-mcp-client      --no-default-features --features http,client-2025-11-25-only
-          cargo build  -p turul-mcp-client      --no-default-features --features http,client-2026-07-28-only
+          cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2025-11-25-only,reqwest
+          cargo test   -p turul-mcp-client      --no-default-features --features http,sse,client-2026-07-28-only,reqwest
+          cargo clippy -p turul-mcp-client      --no-default-features --features http,client-2025-11-25-only -- -D warnings
+          cargo clippy -p turul-mcp-client      --no-default-features --features http,client-2026-07-28-only -- -D warnings
           cargo build  -p client-initialise-server --no-default-features
           # Every example whose manifest pins protocol-2025-11-25. They cannot
           # join [default-members] — unifying their features with the 2026
@@ -290,6 +308,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
@@ -312,6 +332,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Enabling both protocol features must be a compile_error
@@ -327,6 +349,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+      - name: Fetch turul-rt and turul-http at their pins
+        run: scripts/fetch-turul.sh
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # turul-mcp-derive carries doctests that are `rust,ignore` under the
@@ -351,3 +375,7 @@ jobs:
           -p turul-mcp-ext-skills@0.1 -p turul-mcp-ext-tasks@0.1 -p turul-mcp-oauth@0.4 -p turul-mcp-protocol@0.4
           -p turul-mcp-protocol-2026-07-28@0.4 -p turul-mcp-schema-validation@0.4 -p turul-mcp-server@0.4
           -p turul-mcp-server-state-storage@0.4 -p turul-mcp-session-storage@0.4
+      # rustdoc's JSON output needs nightly.
+      - uses: dtolnay/rust-toolchain@nightly
+      - name: No public item names a tokio, hyper or reqwest type
+        run: ./scripts/check-public-api-types.py

@@ -152,7 +152,11 @@ mod tests {
         assert!(event.contains("data: Line 3\n"));
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_create_sse_stream() {
         use futures::StreamExt;
         use futures::pin_mut;
@@ -177,7 +181,11 @@ mod tests {
         assert!(validate_sse_event("Event with\r\nCRLF").is_ok());
     }
 
-    #[tokio::test]
+    #[cfg_attr(feature = "protocol-2025-11-25", tokio::test)]
+    #[cfg_attr(
+        feature = "protocol-2026-07-28",
+        turul_rt::test(runtime = turul_rt_tokio::Runtime)
+    )]
     async fn test_merge_streams() {
         let stream1 = stream::iter(vec![
             Ok(Bytes::from("stream1-1")),

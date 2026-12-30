@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-29T11:26:20+00:00",
+  "revision": "385cf20802effaf9f7c1d61f86cd67d71d8cc902",
+  "uncommitted": false,
+  "rustc": "rustc 1.101.0 (4fe83d837 2026-12-22)",
+  "oha": "oha 1.17.0",
+  "kernel": "7.0.0-2018-nvidia-bos",
+  "processor": "AMD Ryzen 9 9900X 12-Core Processor",
+  "governor": "performance",
+  "backend": "tokio",
+  "server_cpus": "0-3",
+  "load_cpus": "6-11,18-23",
+  "server_workers": 4,
+  "warm_s": 2.0,
+  "measure_s": 8.0,
+  "runs": 10,
+  "load_average_before": [
+    1.69580078125,
+    1.84423828125,
+    1.625
+  ],
+  "sha256": {
+    "bench-server": "55536e44c3d57c27505fbafa5f74b99a19aa84ad83acb42b814d7bfc6cd3cd29",
+    "bench-load": "89e4919eb5b117733474d546e54b6b8c51ab6b60caf324dd740f1cf49d339c67"
+  },
+  "load_average_after": [
+    2.22607421875,
+    2.529296875,
+    2.56787109375
+  ]
+}

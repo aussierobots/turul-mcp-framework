@@ -105,7 +105,7 @@ impl LongJobTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -126,7 +126,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(LongJobTool::default())
         .with_resources()
         .with_prompts()
-        .bind_address("127.0.0.1:8005".parse()?)
         .build()?;
 
     tracing::info!("🚀 Notification server at http://127.0.0.1:8005/mcp (POST-only)");
@@ -145,6 +144,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("   Accept: application/json, text/event-stream — progress/log ride the");
     tracing::info!("   request's own response stream before the final result.");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8005".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

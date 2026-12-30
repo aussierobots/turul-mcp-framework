@@ -1,34 +1,46 @@
 //! Streamable HTTP transport for the MCP client.
 
 use crate::rt::Instant;
+use bytes::Bytes;
 use futures::Stream;
-use reqwest::{Client, Response};
+use futures::StreamExt;
+#[cfg(feature = "oauth-client-credentials")]
+use http::StatusCode;
+use http::header::{AUTHORIZATION, HeaderName, HeaderValue};
+use http::{HeaderMap, Method};
+#[cfg(feature = "reqwest")]
+use reqwest::Client;
 use serde_json::{Deserializer, Value};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
+use turul_http::HttpClient;
 use url::Url;
 
+#[cfg(feature = "reqwest")]
+use super::exchange::Reqwest;
+use super::exchange::{
+    BodyStream, Call, Exchange, REQUEST_TIMEOUT, Reply, SharedClient, Turul, shared,
+};
+use crate::config::ConnectionConfig;
 use crate::error::{McpClientResult, TransportError};
 use crate::transport::{
-    ConnectionInfo, EventReceiver, ServerEvent, Transport, TransportCapabilities,
-    TransportStatistics, TransportType,
+    ConnectionInfo, EventReceiver, MessageStream, ServerEvent, Transport, TransportCapabilities,
+    TransportStatistics, TransportType, event_stream,
 };
 
 /// Accept header for MCP POST requests; the spec requires both media types.
 const MCP_POST_ACCEPT: &str = "application/json, text/event-stream";
 
-/// Bounds a whole request, and the head of a reply that streams. Native clients set it
-/// on the reqwest client; fetch has no such setting, so on wasm32 it is set per request.
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// HTTP transport for the MCP client (Streamable HTTP).
 #[derive(Debug)]
 pub struct HttpTransport {
-    /// HTTP client
-    client: Client,
+    /// What carries the requests
+    exchange: Arc<dyn Exchange>,
     /// Server endpoint URL
     endpoint: Url,
     /// Connection state
@@ -72,17 +84,9 @@ impl HttpTransport {
     ///
     /// Returns [`TransportError::ConnectionFailed`] if the URL does not parse or its scheme is not
     /// `http`/`https`, and [`TransportError::Http`] if the HTTP client cannot be built.
+    #[cfg(feature = "reqwest")]
     pub fn new(endpoint: &str) -> McpClientResult<Self> {
-        let url = Url::parse(endpoint)
-            .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
-
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(TransportError::ConnectionFailed(format!(
-                "Invalid scheme for HTTP transport: {}",
-                url.scheme()
-            ))
-            .into());
-        }
+        let url = endpoint_url(endpoint)?;
 
         #[cfg(not(target_arch = "wasm32"))]
         let builder = Client::builder()
@@ -101,9 +105,62 @@ impl HttpTransport {
             .build()
             .map_err(|e| TransportError::Http(format!("Failed to create HTTP client: {}", e)))?;
 
-        Ok(Self {
+        Ok(Self::over(url, Arc::new(Reqwest(client))))
+    }
+
+    /// Creates a transport that sends with `client`, turul-http's trait, on either backend
+    /// or wasm32. The application builds the client, and with it the connector, TLS roots
+    /// and limits. A redirect is returned as an error, and proxy variables are not used.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the URL does not parse, is not `http`/`https` or carries
+    /// credentials, and, off wasm32, if no turul-rt runtime is current.
+    pub fn with_http_client(endpoint: &str, client: Arc<dyn HttpClient>) -> McpClientResult<Self> {
+        Self::turul(endpoint, shared(client), &ConnectionConfig::default())
+    }
+
+    /// [`Self::with_http_client`] with the headers and user agent of `config`.
+    pub(crate) fn turul(
+        endpoint: &str,
+        client: SharedClient,
+        config: &ConnectionConfig,
+    ) -> McpClientResult<Self> {
+        let url = endpoint_url(endpoint)?;
+        if !url.username().is_empty() || url.password().is_some() {
+            return Err(crate::error::McpClientError::config(
+                "credentials in the URL are not sent by http_client; set an Authorization header",
+            ));
+        }
+        let rt = crate::rt::Rt::current();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if matches!(rt, crate::rt::Rt::Ambient) {
+                return Err(crate::error::McpClientError::config(
+                    "http_client needs a turul-rt runtime: build the client inside one",
+                ));
+            }
+            warn_about_proxies();
+        }
+        let mut defaults = HeaderMap::new();
+        let agent = config.user_agent.as_deref().unwrap_or("mcp-client/0.1.0");
+        put(&mut defaults, "user-agent", agent);
+        for (name, value) in config.headers.iter().flatten() {
+            put(&mut defaults, name, value);
+        }
+        let exchange = Turul {
             client,
-            endpoint: url,
+            rt,
+            defaults,
+            timeout: REQUEST_TIMEOUT,
+        };
+        Ok(Self::over(url, Arc::new(exchange)))
+    }
+
+    fn over(endpoint: Url, exchange: Arc<dyn Exchange>) -> Self {
+        Self {
+            exchange,
+            endpoint,
             connected: AtomicBool::new(false),
             request_counter: AtomicU64::new(0),
             stats: Arc::new(parking_lot::Mutex::new(TransportStatistics::default())),
@@ -114,7 +171,7 @@ impl HttpTransport {
             protocol_version: Arc::new(parking_lot::RwLock::new("2025-11-25".to_string())),
             #[cfg(feature = "oauth-client-credentials")]
             token_source: None,
-        })
+        }
     }
 
     /// Creates an HTTP transport with the connection configuration applied.
@@ -123,20 +180,12 @@ impl HttpTransport {
     ///
     /// Returns [`TransportError::ConnectionFailed`] if the URL does not parse or its scheme is not
     /// `http`/`https`, and [`TransportError::Http`] if the HTTP client cannot be built.
+    #[cfg(feature = "reqwest")]
     pub fn with_config(
         endpoint: &str,
         config: &crate::config::ConnectionConfig,
     ) -> McpClientResult<Self> {
-        let url = Url::parse(endpoint)
-            .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
-
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(TransportError::ConnectionFailed(format!(
-                "Invalid scheme for HTTP transport: {}",
-                url.scheme()
-            ))
-            .into());
-        }
+        let url = endpoint_url(endpoint)?;
 
         #[cfg(target_arch = "wasm32")]
         if !config.follow_redirects {
@@ -194,20 +243,7 @@ impl HttpTransport {
             .build()
             .map_err(|e| TransportError::Http(format!("Failed to create HTTP client: {}", e)))?;
 
-        Ok(Self {
-            client,
-            endpoint: url,
-            connected: AtomicBool::new(false),
-            request_counter: AtomicU64::new(0),
-            stats: Arc::new(parking_lot::Mutex::new(TransportStatistics::default())),
-            event_sender: parking_lot::Mutex::new(None),
-            queued_events: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            session_id: Arc::new(parking_lot::Mutex::new(None)),
-            auth_override: Arc::new(parking_lot::RwLock::new(None)),
-            protocol_version: Arc::new(parking_lot::RwLock::new("2025-11-25".to_string())),
-            #[cfg(feature = "oauth-client-credentials")]
-            token_source: None,
-        })
+        Ok(Self::over(url, Arc::new(Reqwest(client))))
     }
 
     /// Creates an HTTP transport that uses a caller-supplied client.
@@ -215,24 +251,12 @@ impl HttpTransport {
     /// # Errors
     ///
     /// Returns [`TransportError::ConnectionFailed`] if the URL does not parse.
+    #[cfg(feature = "reqwest")]
     pub fn with_client(endpoint: &str, client: Client) -> McpClientResult<Self> {
         let url = Url::parse(endpoint)
             .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
 
-        Ok(Self {
-            client,
-            endpoint: url,
-            connected: AtomicBool::new(false),
-            request_counter: AtomicU64::new(0),
-            stats: Arc::new(parking_lot::Mutex::new(TransportStatistics::default())),
-            event_sender: parking_lot::Mutex::new(None),
-            queued_events: Arc::new(parking_lot::Mutex::new(Vec::new())),
-            session_id: Arc::new(parking_lot::Mutex::new(None)),
-            auth_override: Arc::new(parking_lot::RwLock::new(None)),
-            protocol_version: Arc::new(parking_lot::RwLock::new("2025-11-25".to_string())),
-            #[cfg(feature = "oauth-client-credentials")]
-            token_source: None,
-        })
+        Ok(Self::over(url, Arc::new(Reqwest(client))))
     }
 
     /// Attaches OAuth client credentials: the transport obtains, caches and
@@ -301,14 +325,14 @@ impl HttpTransport {
     /// connections keep their original wire shape (no extra headers).
     fn apply_request_metadata_headers(
         &self,
-        mut builder: reqwest::RequestBuilder,
+        call: &mut Call,
         message: &Value,
-    ) -> reqwest::RequestBuilder {
+    ) -> McpClientResult<()> {
         if *self.protocol_version.read() != "2026-07-28" {
-            return builder;
+            return Ok(());
         }
         if let Some(method) = message.get("method").and_then(|m| m.as_str()) {
-            builder = builder.header("Mcp-Method", method);
+            add_header(call, "mcp-method", method)?;
             let name = match method {
                 "tools/call" | "prompts/get" => {
                     message.pointer("/params/name").and_then(|v| v.as_str())
@@ -334,27 +358,56 @@ impl HttpTransport {
                 // value stands in where the 2026 crate is not linked.
                 #[cfg(not(any(feature = "client-bilingual", feature = "client-2026-07-28-only")))]
                 let header_value = name.to_string();
-                builder = builder.header("Mcp-Name", header_value);
+                add_header(call, "mcp-name", &header_value)?;
             }
         }
-        builder
+        Ok(())
     }
 
-    /// Applies the live `Authorization` override (if any) to a `RequestBuilder`.
-    ///
-    /// Per-request headers override `default_headers` of the same name in
-    /// reqwest, so this transparently supersedes any bearer baked in via
-    /// `ConnectionConfig::headers`.
-    fn apply_auth_override(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    /// A request to the endpoint under the negotiated protocol version.
+    fn call(&self, method: Method) -> McpClientResult<Call> {
+        let mut call = Call {
+            method,
+            url: self.endpoint.clone(),
+            headers: HeaderMap::new(),
+            body: None,
+            bounded_body: true,
+        };
+        let version = self.protocol_version.read().clone();
+        add_header(&mut call, "mcp-protocol-version", &version)?;
+        Ok(call)
+    }
+
+    /// A POST of `message`, with the headers every message carries. Every POST advertises
+    /// both content types, whichever it expects back.
+    fn post(&self, message: &Value) -> McpClientResult<Call> {
+        let mut call = self.call(Method::POST)?;
+        add_header(&mut call, "content-type", "application/json")?;
+        add_header(&mut call, "accept", MCP_POST_ACCEPT)?;
+        self.apply_request_metadata_headers(&mut call, message)?;
+        call.body = Some(Bytes::from(serde_json::to_vec(message)?));
+        Ok(call)
+    }
+
+    /// Applies the live `Authorization` override, if any, which replaces any configured one.
+    fn apply_auth_override(&self, call: &mut Call) -> McpClientResult<()> {
         #[cfg(feature = "oauth-client-credentials")]
         if self.token_source.is_some() {
-            return builder;
+            return Ok(());
         }
         if let Some(value) = self.auth_override.read().as_ref() {
-            builder.header(reqwest::header::AUTHORIZATION, value)
-        } else {
-            builder
+            add_header(call, AUTHORIZATION.as_str(), value)?;
         }
+        Ok(())
+    }
+
+    /// Sends one request, naming `what` failed if it cannot be sent.
+    async fn send_once(&self, call: Call, what: &str) -> McpClientResult<Reply> {
+        Ok(self
+            .exchange
+            .send(call)
+            .await
+            .map_err(|e| TransportError::Http(format!("{what}: {e}")))?)
     }
 
     /// Sends a request. With OAuth client credentials attached it carries the
@@ -365,55 +418,29 @@ impl HttpTransport {
     /// Returns [`TransportError::Http`] (prefixed with `what`) when the request
     /// cannot be sent, and [`McpClientError::Auth`](crate::McpClientError::Auth)
     /// when a token cannot be obtained.
-    async fn dispatch(
-        &self,
-        builder: reqwest::RequestBuilder,
-        what: &str,
-    ) -> McpClientResult<Response> {
-        // fetch has no client-level timeout; this one aborts the whole response.
-        #[cfg(target_arch = "wasm32")]
-        let builder = builder.timeout(REQUEST_TIMEOUT);
-        self.dispatch_untimed(builder, what).await
-    }
-
-    /// [`Self::dispatch`] without the wasm32 per-request timeout, for a
-    /// response stream that stays open (`send_request_streaming`).
-    async fn dispatch_untimed(
-        &self,
-        builder: reqwest::RequestBuilder,
-        what: &str,
-    ) -> McpClientResult<Response> {
-        let send = |b: reqwest::RequestBuilder| async move {
-            b.send()
-                .await
-                .map_err(|e| TransportError::Http(format!("{what}: {e}")))
-        };
+    async fn dispatch(&self, call: Call, what: &str) -> McpClientResult<Reply> {
         #[cfg(feature = "oauth-client-credentials")]
         if let Some(source) = &self.token_source {
-            let retry = builder.try_clone();
             let sent = source.current().await?;
-            let first = match &sent {
-                Some(token) => builder.bearer_auth(token),
-                None => builder,
-            };
-            let response = send(first).await?;
-            if response.status() != reqwest::StatusCode::UNAUTHORIZED {
+            let mut first = call.clone();
+            if let Some(token) = &sent {
+                bearer(&mut first, token)?;
+            }
+            let response = self.send_once(first, what).await?;
+            if response.status != StatusCode::UNAUTHORIZED {
                 return Ok(response);
             }
-            let Some(retry) = retry else {
-                return Ok(response);
-            };
             let challenge = response
-                .headers()
-                .get(reqwest::header::WWW_AUTHENTICATE)
-                .and_then(|v| v.to_str().ok())
+                .header(http::header::WWW_AUTHENTICATE.as_str())
                 .map(str::to_owned);
             let token = source
                 .after_unauthorized(challenge.as_deref(), sent.as_deref())
                 .await?;
-            return Ok(send(retry.bearer_auth(token)).await?);
+            let mut retry = call;
+            bearer(&mut retry, &token)?;
+            return self.send_once(retry, what).await;
         }
-        Ok(send(builder).await?)
+        self.send_once(call, what).await
     }
 
     /// Updates statistics.
@@ -440,14 +467,10 @@ impl HttpTransport {
     ///
     /// Extracts JSON-RPC frames from `data:` lines, routes notifications
     /// and server requests to `event_sender`, and returns the final result/error frame.
-    async fn handle_sse_stream(&self, response: Response) -> McpClientResult<Value> {
-        use futures::StreamExt;
+    async fn handle_sse_stream(&self, response: Reply) -> McpClientResult<Value> {
         use tokio::io::AsyncBufReadExt;
 
-        let byte_stream = response.bytes_stream();
-        let reader = tokio_util::io::StreamReader::new(
-            byte_stream.map(|r| r.map_err(std::io::Error::other)),
-        );
+        let reader = tokio_util::io::StreamReader::new(response.body);
         let mut lines = tokio::io::BufReader::new(reader).lines();
 
         let sender_snapshot = self.event_sender.lock().clone();
@@ -539,8 +562,8 @@ impl HttpTransport {
     }
 
     /// Handles an HTTP response.
-    async fn handle_response(&self, response: Response) -> McpClientResult<Value> {
-        let status = response.status();
+    async fn handle_response(&self, response: Reply) -> McpClientResult<Value> {
+        let status = response.status;
 
         if !status.is_success() {
             let error_text = response
@@ -561,18 +584,13 @@ impl HttpTransport {
         }
 
         if *self.protocol_version.read() != "2026-07-28"
-            && let Some(session_header) = response.headers().get("mcp-session-id")
-            && let Ok(session_str) = session_header.to_str()
+            && let Some(session_str) = response.header("mcp-session-id")
         {
             debug!("Captured session ID from response: {}", session_str);
             *self.session_id.lock() = Some(session_str.to_owned());
         }
 
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
+        let content_type = response.header("content-type").unwrap_or("").to_owned();
 
         // Always use streaming approach for JSON responses (handles both single and chunked)
         if content_type.contains("application/json") {
@@ -585,14 +603,8 @@ impl HttpTransport {
     }
 
     /// Handles a JSON response body, whether single or chunked.
-    async fn handle_json_stream(&self, response: Response) -> McpClientResult<Value> {
-        use futures::StreamExt;
-
-        let stream = response
-            .bytes_stream()
-            .map(|result| result.map_err(std::io::Error::other));
-
-        self.handle_byte_stream(stream).await
+    async fn handle_json_stream(&self, response: Reply) -> McpClientResult<Value> {
+        self.handle_byte_stream(response.body).await
     }
 
     /// Handles a generic byte stream (HTTP responses and in-memory testing).
@@ -720,9 +732,9 @@ impl HttpTransport {
     /// Handles an HTTP response and returns it with its headers.
     async fn handle_response_with_headers(
         &self,
-        response: Response,
+        response: Reply,
     ) -> McpClientResult<crate::transport::TransportResponse> {
-        let status = response.status();
+        let status = response.status;
 
         if !status.is_success() {
             let error_text = response
@@ -742,25 +754,19 @@ impl HttpTransport {
             .into());
         }
 
-        if let Some(session_header) = response.headers().get("mcp-session-id")
-            && let Ok(session_str) = session_header.to_str()
-        {
+        if let Some(session_str) = response.header("mcp-session-id") {
             debug!("Captured session ID from response headers: {}", session_str);
             *self.session_id.lock() = Some(session_str.to_owned());
         }
 
         let mut headers = std::collections::HashMap::new();
-        for (name, value) in response.headers() {
+        for (name, value) in &response.headers {
             if let Ok(value_str) = value.to_str() {
                 headers.insert(name.to_string(), value_str.to_string());
             }
         }
 
-        let content_type = response
-            .headers()
-            .get("content-type")
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
+        let content_type = response.header("content-type").unwrap_or("").to_owned();
 
         // Use streaming approach for JSON responses (handles both single and chunked)
         let response_json = if content_type.contains("application/json") {
@@ -801,6 +807,12 @@ impl Transport for HttpTransport {
 
     async fn connect(&self) -> McpClientResult<()> {
         debug!(endpoint = %self.endpoint, "Connecting to HTTP endpoint");
+
+        self.exchange.ready()?;
+        #[cfg(all(feature = "oauth-client-credentials", not(target_arch = "wasm32")))]
+        if self.token_source.is_some() {
+            super::require_tokio("OAuth client credentials, built on reqwest,")?;
+        }
 
         // HTTP is stateless — no persistent connection to establish.
         // Real connectivity is validated by the initialize request that
@@ -846,26 +858,17 @@ impl Transport for HttpTransport {
 
         self.update_stats(|stats| stats.requests_sent += 1);
 
-        let mut req_builder = self
-            .client
-            .post(self.endpoint.clone())
-            .header("Content-Type", "application/json")
-            .header("Accept", MCP_POST_ACCEPT)
-            .header("MCP-Protocol-Version", self.protocol_version.read().clone());
-
-        req_builder = self.apply_request_metadata_headers(req_builder, &request);
-        req_builder = self.apply_auth_override(req_builder);
+        let mut call = self.post(&request)?;
+        self.apply_auth_override(&mut call)?;
 
         if let Some(ref session_id) = *self.session_id.lock() {
             debug!("HTTP request using session ID: {}", session_id);
-            req_builder = req_builder.header("Mcp-Session-Id", session_id);
+            add_header(&mut call, "mcp-session-id", session_id)?;
         } else if self.uses_session_header() {
             warn!("HTTP request attempted without session ID - server may reject");
         }
 
-        let response = self
-            .dispatch(req_builder.json(&request), "Failed to send request")
-            .await?;
+        let response = self.dispatch(call, "Failed to send request").await?;
 
         let result = Self::rescue_400_jsonrpc_envelope(self.handle_response(response).await)?;
 
@@ -886,10 +889,7 @@ impl Transport for HttpTransport {
         Ok(result)
     }
 
-    async fn send_request_streaming(
-        &self,
-        request: Value,
-    ) -> McpClientResult<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+    async fn send_request_streaming(&self, request: Value) -> McpClientResult<MessageStream> {
         if !self.is_connected() {
             return Err(TransportError::ConnectionFailed("Not connected".to_string()).into());
         }
@@ -897,58 +897,25 @@ impl Transport for HttpTransport {
         if request.get("id").is_none() {
             request["id"] = Value::String(self.next_request_id());
         }
-        let mut req_builder = self
-            .client
-            .post(self.endpoint.clone())
-            .header("Content-Type", "application/json")
-            // Every POST to the MCP endpoint MUST advertise both content types,
-            // even when the client expects the SSE stream back.
-            .header("Accept", MCP_POST_ACCEPT)
-            .header("MCP-Protocol-Version", self.protocol_version.read().clone());
-        req_builder = self.apply_request_metadata_headers(req_builder, &request);
-        req_builder = self.apply_auth_override(req_builder);
-
-        // reqwest's timeout covers the whole body, and this one stays open until the caller
-        // drops it. The one set here replaces the client's; the reply's head is still bounded.
-        #[cfg(not(target_arch = "wasm32"))]
-        let req_builder = req_builder.timeout(Duration::MAX);
-        let response = crate::rt::timeout(REQUEST_TIMEOUT, async {
-            let response = self
-                .dispatch_untimed(req_builder.json(&request), "Failed to send request")
-                .await?;
-            if !response.status().is_success() {
-                let status = response.status().as_u16();
-                let message = response.text().await.unwrap_or_default();
-                return Err(Self::classify_non_2xx(status, message));
-            }
-            Ok(response)
-        })
-        .await
-        .map_err(|_| crate::error::McpClientError::Timeout)??;
-
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        crate::rt::spawn(async move {
-            use futures::StreamExt;
-            let mut stream = response.bytes_stream();
-            let mut buffer = String::new();
-            while let Some(chunk) = stream.next().await {
-                let Ok(chunk) = chunk else { break };
-                buffer.push_str(&String::from_utf8_lossy(&chunk));
-                while let Some(pos) = buffer.find("\n\n") {
-                    let event: String = buffer.drain(..pos + 2).collect();
-                    for line in event.lines() {
-                        if let Some(data) = line.strip_prefix("data: ")
-                            && let Ok(json) = serde_json::from_str::<Value>(data)
-                            && tx.send(json).is_err()
-                        {
-                            // Receiver dropped: the subscription is cancelled.
-                            return;
-                        }
-                    }
+        let mut call = self.post(&request)?;
+        self.apply_auth_override(&mut call)?;
+        // The body stays open until the caller drops it; only the reply's head is bounded.
+        call.bounded_body = false;
+        let rt = self.exchange.rt();
+        let response = rt
+            .timeout(REQUEST_TIMEOUT, async {
+                let response = self.dispatch(call, "Failed to send request").await?;
+                if !response.status.is_success() {
+                    let status = response.status.as_u16();
+                    let message = response.text().await.unwrap_or_default();
+                    return Err(Self::classify_non_2xx(status, message));
                 }
-            }
-        });
-        Ok(rx)
+                Ok(response)
+            })
+            .await
+            .map_err(|_| crate::error::McpClientError::Timeout)??;
+
+        Ok(sse_messages(response.body))
     }
 
     async fn send_request_with_extra_headers(
@@ -965,24 +932,16 @@ impl Transport for HttpTransport {
         }
         self.update_stats(|stats| stats.requests_sent += 1);
 
-        let mut req_builder = self
-            .client
-            .post(self.endpoint.clone())
-            .header("Content-Type", "application/json")
-            .header("Accept", MCP_POST_ACCEPT)
-            .header("MCP-Protocol-Version", self.protocol_version.read().clone());
-        req_builder = self.apply_request_metadata_headers(req_builder, &request);
+        let mut call = self.post(&request)?;
         for (name, value) in extra_headers {
-            req_builder = req_builder.header(name, value);
+            add_header(&mut call, name, value)?;
         }
-        req_builder = self.apply_auth_override(req_builder);
+        self.apply_auth_override(&mut call)?;
         if let Some(ref session_id) = *self.session_id.lock() {
-            req_builder = req_builder.header("Mcp-Session-Id", session_id);
+            add_header(&mut call, "mcp-session-id", session_id)?;
         }
 
-        let response = self
-            .dispatch(req_builder.json(&request), "Failed to send request")
-            .await?;
+        let response = self.dispatch(call, "Failed to send request").await?;
         Self::rescue_400_jsonrpc_envelope(self.handle_response(response).await)
     }
 
@@ -1009,26 +968,17 @@ impl Transport for HttpTransport {
 
         self.update_stats(|stats| stats.requests_sent += 1);
 
-        let mut req_builder = self
-            .client
-            .post(self.endpoint.clone())
-            .header("Content-Type", "application/json")
-            .header("Accept", MCP_POST_ACCEPT)
-            .header("MCP-Protocol-Version", self.protocol_version.read().clone());
-
-        req_builder = self.apply_request_metadata_headers(req_builder, &request);
-        req_builder = self.apply_auth_override(req_builder);
+        let mut call = self.post(&request)?;
+        self.apply_auth_override(&mut call)?;
 
         if let Some(ref session_id) = *self.session_id.lock() {
             debug!("HTTP request with headers using session ID: {}", session_id);
-            req_builder = req_builder.header("Mcp-Session-Id", session_id);
+            add_header(&mut call, "mcp-session-id", session_id)?;
         } else {
             debug!("HTTP request without session ID (expected for initialize)");
         }
 
-        let response = self
-            .dispatch(req_builder.json(&request), "Failed to send request")
-            .await?;
+        let response = self.dispatch(call, "Failed to send request").await?;
 
         let result = self.handle_response_with_headers(response).await?;
 
@@ -1064,36 +1014,24 @@ impl Transport for HttpTransport {
 
         self.update_stats(|stats| stats.notifications_sent += 1);
 
-        let mut req_builder = self
-            .client
-            .post(self.endpoint.clone())
-            .header("Accept", MCP_POST_ACCEPT)
-            .header("Content-Type", "application/json")
-            .header("MCP-Protocol-Version", self.protocol_version.read().clone());
-
-        req_builder = self.apply_request_metadata_headers(req_builder, &notification);
-        req_builder = self.apply_auth_override(req_builder);
+        let mut call = self.post(&notification)?;
+        self.apply_auth_override(&mut call)?;
 
         if let Some(ref session_id) = *self.session_id.lock() {
             debug!("HTTP notification using session ID: {}", session_id);
-            req_builder = req_builder.header("Mcp-Session-Id", session_id);
+            add_header(&mut call, "mcp-session-id", session_id)?;
         } else if self.uses_session_header() {
             warn!("HTTP notification attempted without session ID - server may reject");
         }
 
-        let response = self
-            .dispatch(
-                req_builder.json(&notification),
-                "Failed to send notification",
-            )
-            .await?;
+        let response = self.dispatch(call, "Failed to send notification").await?;
 
         // For notifications, we expect a 204 No Content or similar
-        if response.status().is_success() {
+        if response.status.is_success() {
             debug!("HTTP notification sent successfully");
             Ok(())
         } else {
-            let status = response.status();
+            let status = response.status;
             let error_text = response
                 .text()
                 .await
@@ -1120,23 +1058,13 @@ impl Transport for HttpTransport {
         self.update_stats(|stats| stats.requests_sent += 1);
         let start_time = Instant::now();
 
-        let req_builder = self
-            .client
-            .delete(self.endpoint.clone())
-            .header("Content-Type", "application/json")
-            .header("MCP-Protocol-Version", self.protocol_version.read().clone())
-            .header("Mcp-Session-Id", session_id);
-
-        // Apply live bearer override so callers that rotated the M2M token
-        // immediately before disconnect (Transport::update_auth_header) send
-        // the DELETE under the *new* bearer, not the one baked into
-        // default_headers at transport construction.
-        let response = self
-            .dispatch(
-                self.apply_auth_override(req_builder),
-                "Failed to send DELETE request",
-            )
-            .await?;
+        let mut call = self.call(Method::DELETE)?;
+        add_header(&mut call, "content-type", "application/json")?;
+        add_header(&mut call, "mcp-session-id", session_id)?;
+        // A caller that rotated its token just before disconnecting sends the DELETE under
+        // the new one.
+        self.apply_auth_override(&mut call)?;
+        let response = self.dispatch(call, "Failed to send DELETE request").await?;
 
         let elapsed = start_time.elapsed();
         self.update_stats(|stats| {
@@ -1152,10 +1080,10 @@ impl Transport for HttpTransport {
             }
         });
 
-        if response.status().is_success() {
+        if response.status.is_success() {
             info!(
                 session_id = session_id,
-                status = %response.status(),
+                status = %response.status,
                 elapsed_ms = elapsed.as_millis(),
                 "Session DELETE request completed successfully"
             );
@@ -1163,7 +1091,7 @@ impl Transport for HttpTransport {
         } else {
             warn!(
                 session_id = session_id,
-                status = %response.status(),
+                status = %response.status,
                 elapsed_ms = elapsed.as_millis(),
                 "DELETE request failed but continuing with cleanup"
             );
@@ -1203,7 +1131,7 @@ impl Transport for HttpTransport {
 
         if !self.is_connected() {
             warn!("Not connected - event listener will be inactive");
-            return Ok(rx);
+            return Ok(event_stream(rx));
         }
 
         // 2026-07-28 deleted the GET SSE stream from Streamable HTTP: a
@@ -1211,13 +1139,14 @@ impl Transport for HttpTransport {
         // arrive on the POST response stream and on `subscriptions/listen`.
         if !self.uses_session_header() {
             debug!("GET SSE listener not started: 2026-07-28 has no GET stream");
-            return Ok(rx);
+            return Ok(event_stream(rx));
         }
 
         // The listener serves 2025-11-25 only, which wasm32 does not build.
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let client = self.client.clone();
+            let exchange = Arc::clone(&self.exchange);
+            let rt = exchange.rt();
             let url = self.endpoint.clone();
             let session_id = self.session_id.clone();
             let auth_override = self.auth_override.clone();
@@ -1227,26 +1156,25 @@ impl Transport for HttpTransport {
 
             info!("Starting SSE event listener for GET requests at: {}", url);
 
-            crate::rt::spawn(async move {
+            exchange.rt().spawn(async move {
                 // One OAuth refresh per 401: set after a refresh, cleared on success.
                 #[cfg(feature = "oauth-client-credentials")]
                 let mut refreshed_after_401 = false;
                 loop {
-                    let mut request_builder = client
-                        .get(url.as_str())
-                        .header("Accept", "text/event-stream")
-                        .header("MCP-Protocol-Version", protocol_version.read().clone());
+                    let mut headers = HeaderMap::new();
+                    let version = protocol_version.read().clone();
+                    put(&mut headers, "accept", "text/event-stream");
+                    put(&mut headers, "mcp-protocol-version", &version);
 
                     // Apply the live bearer override (if any) so token rotation
-                    // also reaches the SSE GET. Per-request header overrides
-                    // default_headers — see Transport::update_auth_header.
+                    // also reaches the SSE GET. It replaces a configured one — see
+                    // Transport::update_auth_header.
                     #[cfg(feature = "oauth-client-credentials")]
                     let oauth = token_source.is_some();
                     #[cfg(not(feature = "oauth-client-credentials"))]
                     let oauth = false;
                     if !oauth && let Some(value) = auth_override.read().as_ref() {
-                        request_builder =
-                            request_builder.header(reqwest::header::AUTHORIZATION, value);
+                        put(&mut headers, AUTHORIZATION.as_str(), value);
                     }
                     // The OAuth token source owns Authorization when attached; an
                     // expired token is refreshed here.
@@ -1256,7 +1184,11 @@ impl Transport for HttpTransport {
                     if let Some(source) = &token_source {
                         match source.current().await {
                             Ok(Some(token)) => {
-                                request_builder = request_builder.bearer_auth(&token);
+                                put(
+                                    &mut headers,
+                                    AUTHORIZATION.as_str(),
+                                    &format!("Bearer {token}"),
+                                );
                                 sent_token = Some(token);
                             }
                             Ok(None) => {}
@@ -1273,25 +1205,27 @@ impl Transport for HttpTransport {
                     let sent_session_id: Option<String> = session_id.lock().clone();
                     if let Some(ref current_session_id) = sent_session_id {
                         debug!("SSE request using session ID: {}", current_session_id);
-                        request_builder =
-                            request_builder.header("Mcp-Session-Id", current_session_id);
+                        put(&mut headers, "mcp-session-id", current_session_id);
                     } else {
                         warn!("SSE request attempted without session ID - server may reject");
                     }
 
-                    let response = match request_builder.send().await {
-                        Ok(resp) if resp.status().is_success() => {
+                    let call = Call {
+                        method: Method::GET,
+                        url: url.clone(),
+                        headers,
+                        body: None,
+                        bounded_body: true,
+                    };
+                    let response = match exchange.send(call).await {
+                        Ok(resp) if resp.status.is_success() => {
                             #[cfg(feature = "oauth-client-credentials")]
                             {
                                 refreshed_after_401 = false;
                             }
-                            debug!("SSE connection established, status: {}", resp.status());
+                            debug!("SSE connection established, status: {}", resp.status);
 
-                            let content_type = resp
-                                .headers()
-                                .get("content-type")
-                                .and_then(|v| v.to_str().ok())
-                                .unwrap_or("");
+                            let content_type = resp.header("content-type").unwrap_or("");
 
                             if !content_type.contains("text/event-stream") {
                                 warn!(
@@ -1303,7 +1237,7 @@ impl Transport for HttpTransport {
                             resp
                         }
                         Ok(resp) => {
-                            let status = resp.status();
+                            let status = resp.status;
 
                             // 405 is the spec's answer for "this endpoint offers no SSE
                             // stream" (Streamable HTTP: the server MUST return the stream
@@ -1343,14 +1277,12 @@ impl Transport for HttpTransport {
                             // A 401 is an authentication failure, not the end of the
                             // session: with OAuth attached, refresh once and retry.
                             #[cfg(feature = "oauth-client-credentials")]
-                            if status == reqwest::StatusCode::UNAUTHORIZED
+                            if status == StatusCode::UNAUTHORIZED
                                 && !refreshed_after_401
                                 && let Some(source) = &token_source
                             {
                                 let challenge = resp
-                                    .headers()
-                                    .get(reqwest::header::WWW_AUTHENTICATE)
-                                    .and_then(|v| v.to_str().ok())
+                                    .header(http::header::WWW_AUTHENTICATE.as_str())
                                     .map(str::to_owned);
                                 match source
                                     .after_unauthorized(challenge.as_deref(), sent_token.as_deref())
@@ -1386,7 +1318,7 @@ impl Transport for HttpTransport {
                                 debug!("Event channel closed, stopping SSE listener");
                                 return;
                             }
-                            crate::rt::sleep(std::time::Duration::from_secs(5)).await;
+                            rt.sleep(Duration::from_secs(5)).await;
                             continue;
                         }
                         Err(e) => {
@@ -1395,12 +1327,12 @@ impl Transport for HttpTransport {
                                 debug!("Event channel closed, stopping SSE listener");
                                 return;
                             }
-                            crate::rt::sleep(std::time::Duration::from_secs(5)).await;
+                            rt.sleep(Duration::from_secs(5)).await;
                             continue;
                         }
                     };
 
-                    let mut stream = response.bytes_stream();
+                    let mut stream = response.body;
                     let mut buffer = String::new();
 
                     while let Some(chunk) = stream.next().await {
@@ -1507,13 +1439,13 @@ impl Transport for HttpTransport {
                         return;
                     }
 
-                    crate::rt::sleep(std::time::Duration::from_secs(2)).await;
+                    rt.sleep(Duration::from_secs(2)).await;
                 }
             });
 
             info!("SSE event listener started successfully");
         }
-        Ok(rx)
+        Ok(event_stream(rx))
     }
 
     fn connection_info(&self) -> ConnectionInfo {
@@ -1578,6 +1510,103 @@ impl Transport for HttpTransport {
     }
 }
 
+/// The JSON messages of an SSE reply, read as they are asked for, so that dropping the
+/// stream closes the reply.
+fn sse_messages(body: BodyStream) -> MessageStream {
+    let state = (body, String::new(), VecDeque::new());
+    let messages = futures::stream::unfold(state, |(mut body, mut text, mut ready)| async move {
+        loop {
+            if let Some(message) = ready.pop_front() {
+                return Some((message, (body, text, ready)));
+            }
+            if let Some(end) = text.find("\n\n") {
+                let event: String = text.drain(..end + 2).collect();
+                ready.extend(
+                    event
+                        .lines()
+                        .filter_map(|line| line.strip_prefix("data: "))
+                        .filter_map(|data| serde_json::from_str::<Value>(data).ok()),
+                );
+                continue;
+            }
+            let chunk = body.next().await?.ok()?;
+            text.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .fuse();
+    #[cfg(not(target_arch = "wasm32"))]
+    return messages.boxed();
+    #[cfg(target_arch = "wasm32")]
+    return messages.boxed_local();
+}
+
+/// The endpoint as a URL, which must be `http` or `https`.
+fn endpoint_url(endpoint: &str) -> McpClientResult<Url> {
+    let url = Url::parse(endpoint)
+        .map_err(|e| TransportError::ConnectionFailed(format!("Invalid URL: {}", e)))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(TransportError::ConnectionFailed(format!(
+            "Invalid scheme for HTTP transport: {}",
+            url.scheme()
+        ))
+        .into());
+    }
+    Ok(url)
+}
+
+/// Says that the proxy variables which are set are not used.
+#[cfg(not(target_arch = "wasm32"))]
+fn warn_about_proxies() {
+    let set: Vec<_> = ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]
+        .into_iter()
+        .filter(|name| {
+            [name.to_string(), name.to_lowercase()]
+                .iter()
+                .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+        })
+        .collect();
+    if !set.is_empty() {
+        warn!("{} set: http_client does not use a proxy", set.join(", "));
+    }
+}
+
+/// The header `name` with `value`, as HTTP allows them.
+fn header(name: &str, value: &str) -> McpClientResult<(HeaderName, HeaderValue)> {
+    match (
+        HeaderName::from_bytes(name.as_bytes()),
+        HeaderValue::from_str(value),
+    ) {
+        (Ok(name), Ok(value)) => Ok((name, value)),
+        _ => Err(TransportError::Http(format!("invalid HTTP header {name:?}")).into()),
+    }
+}
+
+/// Adds a header to `call`, beside any of the same name.
+fn add_header(call: &mut Call, name: &str, value: &str) -> McpClientResult<()> {
+    let (name, value) = header(name, value)?;
+    call.headers.append(name, value);
+    Ok(())
+}
+
+/// Sets `call`'s `Authorization` to the bearer `token`.
+#[cfg(feature = "oauth-client-credentials")]
+fn bearer(call: &mut Call, token: &str) -> McpClientResult<()> {
+    let (name, mut value) = header(AUTHORIZATION.as_str(), &format!("Bearer {token}"))?;
+    value.set_sensitive(true);
+    call.headers.insert(name, value);
+    Ok(())
+}
+
+/// Puts a header in `headers`, leaving out one HTTP does not allow.
+fn put(headers: &mut HeaderMap, name: &str, value: &str) {
+    match header(name, value) {
+        Ok((name, value)) => {
+            headers.insert(name, value);
+        }
+        Err(e) => warn!("{e}"),
+    }
+}
+
 /// Parses SSE lines, routes server requests and notifications, and returns the final response frame.
 ///
 /// Shared by `handle_sse_stream` and its in-memory test helper.
@@ -1625,7 +1654,7 @@ async fn parse_sse_lines<R: tokio::io::AsyncBufRead + Unpin>(
 
 use parking_lot;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "reqwest"))]
 mod tests {
     use super::*;
 
@@ -1636,26 +1665,76 @@ mod tests {
         assert!(!transport.is_connected());
     }
 
+    /// The configured timeout bounds a listen stream's head, not its body.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[turul_rt::test(runtime = turul_rt_tokio::Runtime)]
+    async fn a_listen_stream_outlives_the_timeout() {
+        use std::time::Duration;
+        use turul_http::Body;
+        use turul_http::http::{Request, Response};
+        use turul_http::hyper::{Client, Server};
+        use turul_rt::net::{Net, TcpListener};
+
+        let listener = TcpListener::bind(([127, 0, 0, 1], 0).into()).await.unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let server = Server::builder()
+            .listener(listener)
+            .handler(|_request: Request<Body>, _context| async {
+                let (sender, body) = Body::channel(2, 64);
+                turul_rt::RuntimeHandle::current().spawn(async move {
+                    let runtime = turul_rt::RuntimeHandle::current();
+                    sender.send("data: 1\n\n".into()).await.ok();
+                    runtime
+                        .sleep_until(runtime.now() + Duration::from_millis(600))
+                        .await;
+                    sender.send("data: 2\n\n".into()).await.ok();
+                });
+                Response::new(body)
+            })
+            .build()
+            .unwrap();
+
+        let connector = turul_http::TcpConnector::new(Net::current().unwrap());
+        let exchange = Turul {
+            client: Arc::new(Client::builder().connector(connector).build().unwrap()),
+            rt: crate::rt::Rt::current(),
+            defaults: HeaderMap::new(),
+            timeout: Duration::from_millis(300),
+        };
+        let transport = HttpTransport::over(url.parse().unwrap(), Arc::new(exchange));
+        transport.connect().await.unwrap();
+        let mut events = transport
+            .send_request_streaming(
+                serde_json::json!({ "method": "subscriptions/listen", "params": {} }),
+            )
+            .await
+            .unwrap();
+        assert_eq!(events.next().await, Some(serde_json::json!(1)));
+        assert_eq!(events.next().await, Some(serde_json::json!(2)));
+        // An ended stream stays ended.
+        assert_eq!(events.next().await, None);
+        assert_eq!(events.next().await, None);
+        server.shutdown(Duration::ZERO).await;
+    }
+
     /// tasks.md §Streamable HTTP: Routing Headers: `tasks/get`, `tasks/update`
     /// and `tasks/cancel` MUST carry `Mcp-Name` = `params.taskId`.
     #[test]
     fn task_methods_set_mcp_name_to_task_id() {
         let transport = HttpTransport::new("http://localhost:8080/mcp").unwrap();
         transport.set_protocol_version("2026-07-28");
-        let client = reqwest::Client::new();
         for method in ["tasks/get", "tasks/update", "tasks/cancel"] {
             let message = serde_json::json!({
                 "jsonrpc": "2.0", "id": 1, "method": method,
                 "params": { "taskId": "786512e2-9e0d-44bd-8f29-789f320fe840" }
             });
-            let request = transport
-                .apply_request_metadata_headers(client.post("http://localhost:8080/mcp"), &message)
-                .build()
+            let mut call = transport.call(Method::POST).unwrap();
+            transport
+                .apply_request_metadata_headers(&mut call, &message)
                 .unwrap();
-            assert_eq!(request.headers()["Mcp-Method"], method);
+            assert_eq!(call.headers["mcp-method"], method);
             assert_eq!(
-                request.headers()["Mcp-Name"],
-                "786512e2-9e0d-44bd-8f29-789f320fe840",
+                call.headers["mcp-name"], "786512e2-9e0d-44bd-8f29-789f320fe840",
                 "{method}"
             );
         }
@@ -1832,10 +1911,10 @@ mod tests {
         // Verify progress notifications were captured (with timeout to avoid hanging)
         use tokio::time::{Duration, timeout};
 
-        let event1 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event1 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(event1.is_ok() && event1.unwrap().is_some());
 
-        let event2 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event2 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(event2.is_ok() && event2.unwrap().is_some());
     }
 
@@ -1894,20 +1973,20 @@ mod tests {
         // Verify queued events are replayed (with timeout to avoid hanging)
         use tokio::time::{Duration, timeout};
 
-        let event1 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event1 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(
             event1.is_ok() && event1.unwrap().is_some(),
             "Should replay first queued event"
         );
 
-        let event2 = timeout(Duration::from_millis(100), events.recv()).await;
+        let event2 = timeout(Duration::from_millis(100), events.next()).await;
         assert!(
             event2.is_ok() && event2.unwrap().is_some(),
             "Should replay second queued event"
         );
 
         // Verify no more events (queue should be empty after replay)
-        let no_more_events = timeout(Duration::from_millis(50), events.recv()).await;
+        let no_more_events = timeout(Duration::from_millis(50), events.next()).await;
         assert!(
             no_more_events.is_err(),
             "Should not have any more events after replay"

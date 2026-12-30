@@ -12,6 +12,8 @@
 //! that only constructs the type passes even when the icons never leave.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::{McpTool, mcp_tool};
@@ -57,7 +59,7 @@ impl PlainTool {
 }
 
 async fn tools_list() -> serde_json::Value {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("tool-icons-2026")
@@ -65,13 +67,10 @@ async fn tools_list() -> serde_json::Value {
         .tool(DerivedIconTool::default())
         .tool_fn(function_icon_tool)
         .tool(PlainTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -111,7 +110,7 @@ fn tool<'a>(body: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
         .unwrap_or_else(|| panic!("{name} absent from tools/list: {body}"))
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn derive_macro_icons_reach_the_tools_list_wire() {
     let body = tools_list().await;
     let t = tool(&body, "derived_icon_tool");
@@ -121,7 +120,7 @@ async fn derive_macro_icons_reach_the_tools_list_wire() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn function_macro_icons_reach_the_tools_list_wire() {
     let body = tools_list().await;
     let t = tool(&body, "function_icon_tool");
@@ -131,7 +130,7 @@ async fn function_macro_icons_reach_the_tools_list_wire() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_tool_declaring_no_icons_omits_the_field() {
     let body = tools_list().await;
     let t = tool(&body, "plain_tool");

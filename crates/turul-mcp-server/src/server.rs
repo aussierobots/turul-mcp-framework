@@ -10,13 +10,15 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+#[cfg(any(feature = "protocol-2025-11-25", feature = "dynamic-tools"))]
+use tracing::info;
 #[cfg(any(
     feature = "protocol-2025-11-25",
     feature = "dynamic-tools",
     feature = "ext-tasks"
 ))]
 use tracing::warn;
-use tracing::{debug, error, info};
+use tracing::{debug, error};
 
 use crate::handlers::McpHandler;
 use crate::handlers::extract_request_meta_extra;
@@ -92,8 +94,10 @@ impl turul_http_mcp_server::ToolChangeNotifier for SessionManagerToolNotifier {
     }
 }
 
+#[cfg(feature = "protocol-2025-11-25")]
+use crate::Result;
 use crate::session::{SessionContext, SessionManager};
-use crate::{McpServerBuilder, McpTool, Result, tool::tool_to_descriptor};
+use crate::{McpServerBuilder, McpTool, tool::tool_to_descriptor};
 use turul_rpc::JsonRpcHandler;
 
 use turul_mcp_protocol::McpError;
@@ -101,6 +105,12 @@ use turul_mcp_protocol::*;
 
 /// Main MCP server
 pub struct McpServer {
+    /// How long `shutdown` lets requests and tasks finish.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) shutdown_grace: std::time::Duration,
+    /// The class each method and tool runs as.
+    #[cfg(feature = "protocol-2026-07-28")]
+    classes: crate::classes::Classes,
     /// Server implementation information
     pub implementation: Implementation,
     /// Server capabilities
@@ -125,6 +135,8 @@ pub struct McpServer {
     #[cfg(feature = "ext-tasks")]
     ext_tasks_runtime: Option<Arc<crate::ext_tasks::ExtTasksRuntime>>,
     #[cfg(feature = "ext-tasks")]
+    ext_task_retention: Option<(turul_mcp_ext_tasks::RetentionPolicy, std::time::Duration)>,
+    #[cfg(feature = "ext-tasks")]
     ext_task_tools: Arc<HashMap<String, crate::ext_tasks::ExtTaskElection>>,
     /// Custom HTTP route registry
     route_registry: Arc<turul_http_mcp_server::RouteRegistry>,
@@ -141,6 +153,7 @@ pub struct McpServer {
     #[cfg(feature = "http")]
     bind_address: SocketAddr,
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<turul_http_mcp_server::PreboundListener>,
     #[cfg(feature = "http")]
     mcp_path: String,
@@ -210,6 +223,10 @@ impl McpServer {
         #[cfg(feature = "ext-tasks")] ext_tasks_runtime: Option<
             Arc<crate::ext_tasks::ExtTasksRuntime>,
         >,
+        #[cfg(feature = "ext-tasks")] ext_task_retention: Option<(
+            turul_mcp_ext_tasks::RetentionPolicy,
+            std::time::Duration,
+        )>,
         #[cfg(feature = "ext-tasks")] ext_task_tools: Arc<
             HashMap<String, crate::ext_tasks::ExtTaskElection>,
         >,
@@ -222,7 +239,9 @@ impl McpServer {
             Arc<dyn turul_mcp_server_state_storage::ServerStateStorage>,
         >,
         #[cfg(feature = "http")] bind_address: SocketAddr,
-        #[cfg(feature = "http")] listener: Option<turul_http_mcp_server::PreboundListener>,
+        #[cfg(all(feature = "http", feature = "protocol-2025-11-25"))] listener: Option<
+            turul_http_mcp_server::PreboundListener,
+        >,
         #[cfg(feature = "http")] mcp_path: String,
         #[cfg(feature = "http")] enable_cors: bool,
         #[cfg(feature = "http")] enable_sse: bool,
@@ -297,6 +316,10 @@ impl McpServer {
         };
 
         Self {
+            #[cfg(feature = "protocol-2026-07-28")]
+            shutdown_grace: std::time::Duration::from_secs(30),
+            #[cfg(feature = "protocol-2026-07-28")]
+            classes: crate::classes::Classes::default(),
             implementation,
             capabilities,
             tools,
@@ -307,6 +330,8 @@ impl McpServer {
             task_runtime,
             #[cfg(feature = "ext-tasks")]
             ext_tasks_runtime,
+            #[cfg(feature = "ext-tasks")]
+            ext_task_retention,
             #[cfg(feature = "ext-tasks")]
             ext_task_tools,
             instructions,
@@ -321,6 +346,7 @@ impl McpServer {
             #[cfg(feature = "http")]
             bind_address,
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             listener,
             #[cfg(feature = "http")]
             mcp_path,
@@ -433,6 +459,7 @@ impl McpServer {
     }
 
     /// Runs the server with the default transport (HTTP if available).
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn run(&self) -> Result<()> {
         #[cfg(feature = "http")]
         {
@@ -445,6 +472,23 @@ impl McpServer {
                 "No transport available. Enable the 'http' feature to use HTTP transport.",
             ))
         }
+    }
+
+    /// Registers `handler` for `method`, to run as that method's class.
+    fn register_classed<H>(
+        &self,
+        dispatcher: &mut turul_rpc::JsonRpcDispatcher<McpError>,
+        method: &str,
+        handler: H,
+    ) where
+        H: JsonRpcHandler<Error = McpError> + 'static,
+    {
+        #[cfg(feature = "protocol-2026-07-28")]
+        let handler = crate::classes::Classed {
+            class: self.classes.of(method, None),
+            inner: Arc::new(handler),
+        };
+        dispatcher.register_method(method.to_string(), handler);
     }
 
     /// Every MCP method handler for the active protocol lane, in one
@@ -475,6 +519,10 @@ impl McpServer {
             tool_handler =
                 tool_handler.with_ext_tasks(Arc::clone(runtime), Arc::clone(&self.ext_task_tools));
         }
+        #[cfg(feature = "protocol-2026-07-28")]
+        {
+            tool_handler.classes = self.classes.clone();
+        }
         #[cfg(feature = "dynamic-tools")]
         if let Some(ref registry) = self.tool_registry {
             tool_handler = tool_handler.with_tool_registry(Arc::clone(registry));
@@ -491,7 +539,7 @@ impl McpServer {
         if let Some(ref registry) = self.tool_registry {
             list_handler = list_handler.with_tool_registry(Arc::clone(registry));
         }
-        dispatcher.register_method("tools/list".to_string(), list_handler);
+        self.register_classed(&mut dispatcher, "tools/list", list_handler);
         dispatcher.register_method("tools/call".to_string(), tool_handler);
 
         // Session-aware initialize handler (2025-11-25 stateful handshake; the
@@ -515,15 +563,17 @@ impl McpServer {
         }
 
         #[cfg(feature = "protocol-2026-07-28")]
-        dispatcher.register_method(
-            SERVER_DISCOVER_METHOD.to_string(),
+        self.register_classed(
+            &mut dispatcher,
+            SERVER_DISCOVER_METHOD,
             DiscoverHandler::new(self.capabilities.clone(), self.instructions.clone()),
         );
 
         // Every MCP handler registered through the builder, session-aware.
         for (method, handler) in &self.handlers {
-            dispatcher.register_method(
-                method.clone(),
+            self.register_classed(
+                &mut dispatcher,
+                method,
                 SessionAwareMcpHandlerBridge::new(
                     handler.clone(),
                     self.session_manager.clone(),
@@ -612,6 +662,7 @@ impl McpServer {
         if let Some(policy) = self.origin_policy.clone() {
             builder = builder.origin_policy(policy);
         }
+        #[cfg(feature = "protocol-2025-11-25")]
         if let Some(ref listener) = self.listener {
             builder = builder.prebound_listener(listener.clone());
         }
@@ -630,19 +681,55 @@ impl McpServer {
             .registered_methods()
     }
 
-    /// Runs the server with HTTP transport (requires the `http` feature).
-    #[cfg(feature = "http")]
-    pub async fn run_http(&self) -> Result<()> {
-        info!(
-            "Starting MCP server: {} v{}",
-            self.implementation.name, self.implementation.version
-        );
-        #[cfg(feature = "protocol-2025-11-25")]
-        info!("Session management: enabled with automatic cleanup");
+    /// Starts what runs beside the requests and returns the HTTP server, not yet serving.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn with_shutdown_grace(mut self, grace: std::time::Duration) -> Self {
+        self.shutdown_grace = grace;
+        self
+    }
 
-        if self.enable_sse {
-            info!("SSE notifications: enabled at GET {}", self.mcp_path);
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub(crate) fn with_classes(mut self, classes: crate::classes::Classes) -> Self {
+        self.classes = classes;
+        self
+    }
+
+    /// Returns the class `method` runs as, `tool` being the tool a `tools/call` names.
+    #[cfg(feature = "protocol-2026-07-28")]
+    #[doc(hidden)]
+    pub fn class_of(&self, method: &str, tool: Option<&str>) -> crate::TaskClass {
+        self.classes.of(method, tool)
+    }
+
+    /// The Tasks runtime, which `shutdown` settles.
+    #[cfg(feature = "ext-tasks")]
+    pub(crate) fn tasks(&self) -> Option<Arc<crate::ext_tasks::ExtTasksRuntime>> {
+        self.ext_tasks_runtime.clone()
+    }
+
+    /// Starts, on `scope`, the work an extension runs beside requests. For a transport that
+    /// hosts the handlers itself, such as the Lambda one.
+    #[cfg(feature = "protocol-2026-07-28")]
+    #[doc(hidden)]
+    pub fn start_workers(&self, scope: &turul_rt_core::TaskScope) {
+        #[cfg(feature = "ext-tasks")]
+        if let Some(runtime) = &self.ext_tasks_runtime {
+            runtime.run_on(scope.handle(), self.classes.clone());
+            if let Some((policy, interval)) = self.ext_task_retention.clone() {
+                scope.spawn(Arc::clone(runtime).sweep(policy, interval));
+            }
         }
+        #[cfg(not(feature = "ext-tasks"))]
+        let _ = scope;
+    }
+
+    #[cfg(feature = "http")]
+    pub(crate) async fn prepare(
+        &self,
+        #[cfg(feature = "protocol-2026-07-28")] scope: &turul_rt_core::TaskScope,
+    ) -> turul_http_mcp_server::HttpMcpServer {
+        #[cfg(feature = "protocol-2026-07-28")]
+        self.start_workers(scope);
 
         // Start session cleanup task
         #[cfg(feature = "protocol-2025-11-25")]
@@ -693,7 +780,11 @@ impl McpServer {
 
             // Start background polling for cross-instance changes
             let poll_interval = registry.check_ttl();
-            let _poll_handle = registry.start_polling(poll_interval);
+            let poll = Arc::clone(registry).poll(poll_interval);
+            #[cfg(feature = "protocol-2025-11-25")]
+            tokio::spawn(poll);
+            #[cfg(feature = "protocol-2026-07-28")]
+            scope.spawn(poll);
             debug!(
                 "Dynamic: started background polling (interval: {:?})",
                 poll_interval
@@ -710,11 +801,27 @@ impl McpServer {
 
             // Install awaited event dispatcher for guaranteed persistence
             self.install_event_dispatcher(&http_server).await;
-
-            // Set up event forwarding bridge (observer-only for Custom events)
-            self.setup_sse_event_bridge().await;
         }
 
+        http_server
+    }
+
+    /// Runs the server with HTTP transport (requires the `http` feature).
+    #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
+    pub async fn run_http(&self) -> Result<()> {
+        info!(
+            "Starting MCP server: {} v{}",
+            self.implementation.name, self.implementation.version
+        );
+        #[cfg(feature = "protocol-2025-11-25")]
+        info!("Session management: enabled with automatic cleanup");
+
+        if self.enable_sse {
+            info!("SSE notifications: enabled at GET {}", self.mcp_path);
+        }
+
+        let http_server = self.prepare().await;
         http_server.run().await.map_err(|http_err| match http_err {
             turul_http_mcp_server::HttpMcpError::Mcp(mcp_err) => mcp_err,
             turul_http_mcp_server::HttpMcpError::Http(http_err) => {
@@ -745,47 +852,9 @@ impl McpServer {
         debug!("Event dispatcher installed (guaranteed persistence for Custom events)");
     }
 
-    /// Sets up the event forwarding bridge between `SessionManager` and `StreamManager`.
-    /// With the event dispatcher installed, Custom events are observer-only here —
-    /// the dispatcher handles persistence on the request path.
-    async fn setup_sse_event_bridge(&self) {
-        debug!("🌉 Setting up SSE event bridge (observer-only for Custom events)");
-
-        let mut global_events = self.session_manager.subscribe_all_session_events();
-
-        tokio::spawn(async move {
-            debug!("🌐 SSE Event Bridge: Started listening for session events");
-
-            while let Ok((session_id, event)) = global_events.recv().await {
-                debug!(
-                    "📡 SSE Bridge: Received event from session {}: {:?}",
-                    session_id, event
-                );
-
-                // Observer-only — the awaited dispatcher in broadcast_event()
-                // handles persistence for Custom events on the request path.
-                // This bridge logs events for debugging but does not persist or forward.
-                match event {
-                    crate::session::SessionEvent::Custom { ref event_type, .. } => {
-                        debug!(
-                            "📡 SSE Bridge: observed custom event '{}' for session {} (dispatcher handles persistence)",
-                            event_type, session_id
-                        );
-                    }
-                    other_event => {
-                        debug!("⏭ SSE Bridge: Skipping non-custom event: {:?}", other_event);
-                    }
-                }
-            }
-
-            debug!("🚫 SSE Event Bridge: Global event receiver closed");
-        });
-
-        info!("✅ SSE event bridge established successfully");
-    }
-
     /// Runs the server and returns the HTTP server handle for SSE access (requires the `http` feature).
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     pub async fn run_with_sse_access(
         &self,
     ) -> Result<(
@@ -803,70 +872,7 @@ impl McpServer {
             info!("SSE notifications: enabled - SSE manager available for notifications");
         }
 
-        // Start session cleanup task
-        #[cfg(feature = "protocol-2025-11-25")]
-        let _cleanup_task = self.session_manager.clone().start_cleanup_task();
-
-        // Recover stuck tasks on startup (tasks stuck in Working/InputRequired after unclean shutdown)
-        #[cfg(feature = "protocol-2025-11-25")]
-        if let Some(ref runtime) = self.task_runtime {
-            match runtime.recover_stuck_tasks().await {
-                Ok(recovered) if !recovered.is_empty() => {
-                    info!(
-                        count = recovered.len(),
-                        "Recovered stuck tasks from previous session"
-                    );
-                }
-                Err(e) => {
-                    warn!(error = %e, "Failed to recover stuck tasks on startup");
-                }
-                _ => {}
-            }
-        }
-
-        // Sync tool registry with shared storage on startup (coordination mode only)
-        #[cfg(feature = "dynamic-tools")]
-        if self.coordination_enabled
-            && let Some(ref registry) = self.tool_registry
-        {
-            match registry.sync_from_storage().await {
-                Ok(crate::tool_registry::SyncResult::InitializedStorage) => {
-                    info!("Dynamic: initialized shared storage with local tool state");
-                }
-                Ok(crate::tool_registry::SyncResult::InSync) => {
-                    info!("Dynamic: local tools match shared storage");
-                }
-                Ok(crate::tool_registry::SyncResult::UpdatedStorage { old_fingerprint }) => {
-                    warn!(
-                        "Dynamic: updated shared storage (old fingerprint: {}). Other running instances may be serving stale tools.",
-                        old_fingerprint
-                    );
-                }
-                Err(e) => {
-                    error!(
-                        "Dynamic: failed to sync with shared storage: {}. Continuing with local state.",
-                        e
-                    );
-                }
-            }
-
-            // Start background polling for cross-instance changes
-            let poll_interval = registry.check_ttl();
-            let _poll_handle = registry.start_polling(poll_interval);
-            debug!(
-                "Dynamic: started background polling (interval: {:?})",
-                poll_interval
-            );
-        }
-
-        let http_server = self.build_configured_http_builder().build();
-
-        // `broadcast_event()` delivers here as it does under `run`.
-        #[cfg(feature = "protocol-2026-07-28")]
-        {
-            self.install_event_dispatcher(&http_server).await;
-            self.setup_sse_event_bridge().await;
-        }
+        let http_server = self.prepare().await;
 
         // Run server in background task
         let server_task = {
@@ -1805,6 +1811,9 @@ pub struct SessionAwareToolHandler {
     ext_tasks: Option<ExtTasksWiring>,
     #[cfg(feature = "dynamic-tools")]
     tool_registry: Option<Arc<crate::tool_registry::ToolRegistry>>,
+    /// The class each tool executes as.
+    #[cfg(feature = "protocol-2026-07-28")]
+    classes: crate::classes::Classes,
 }
 
 impl SessionAwareToolHandler {
@@ -1818,6 +1827,8 @@ impl SessionAwareToolHandler {
         strict_lifecycle: bool,
     ) -> Self {
         Self {
+            #[cfg(feature = "protocol-2026-07-28")]
+            classes: crate::classes::Classes::default(),
             tools,
             session_manager,
             strict_lifecycle,
@@ -2314,7 +2325,19 @@ impl JsonRpcHandler for SessionAwareToolHandler {
         }
 
         // Synchronous execution (no task augmentation or no runtime)
+        #[cfg(feature = "protocol-2025-11-25")]
         let call_result = tool.call(args, mcp_session_context).await;
+        #[cfg(feature = "protocol-2026-07-28")]
+        let call_result = {
+            let tool = Arc::clone(&tool);
+            let class = self.classes.tool(tool.name());
+            crate::classes::run_as(
+                class,
+                async move { tool.call(args, mcp_session_context).await },
+            )
+            .await
+            .and_then(std::convert::identity)
+        };
 
         // MRTR production (SEP-2322): a tool returning McpError::InputRequired
         // is NOT an error — convert via the shared helper (capability gate +

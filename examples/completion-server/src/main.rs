@@ -213,7 +213,7 @@ impl turul_mcp_server::McpPrompt for CodeReviewPrompt {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_max_level(tracing::Level::INFO)
@@ -231,7 +231,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .tool(completion_tool)
         .prompt(CodeReviewPrompt)
         .completion_provider(LanguageCompleter)
-        .bind_address("127.0.0.1:8042".parse()?)
         .build()?;
 
     info!("IDE completion server running at: http://127.0.0.1:8042/mcp");
@@ -243,6 +242,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("  - all: Combined suggestions from all categories");
     info!("Use prefix parameter to filter results");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8042".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

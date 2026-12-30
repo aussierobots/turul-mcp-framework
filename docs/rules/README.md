@@ -20,3 +20,4 @@ working code, the rule is what's wrong — fix the wording, not the system.
 | [notification-architecture.md](notification-architecture.md) | SessionManager as sole event bus; wire-complete notification envelopes; handler error rules |
 | [wire-format-compliance.md](wire-format-compliance.md) | Streamable HTTP headers/status codes, camelCase JSON, structuredContent, 2025-11-25 opt-in lane |
 | [scope-discipline.md](scope-discipline.md) | Minimal fixes only; stay inside the approved plan; core-crate change checklist |
+| [branching.md](branching.md) | Two long-lived branches; temporary ones are deleted once merged |

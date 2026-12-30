@@ -11,6 +11,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::collections::HashMap;
@@ -70,19 +72,16 @@ impl GatedEchoTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("mrtr-2026-test")
         .version("0.4.0")
         .tool(GatedEchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -137,7 +136,7 @@ async fn call_gated_echo(
     (status, body)
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mrtr_round_trip_completes_the_original_call() {
     let url = start_server().await;
     let elicitation_caps = serde_json::json!({ "elicitation": {} });
@@ -185,7 +184,7 @@ async fn mrtr_round_trip_completes_the_original_call() {
     );
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn undeclared_capability_is_rejected_with_32021() {
     let url = start_server().await;
 
@@ -270,18 +269,15 @@ impl SamplingGatedTool {
 }
 
 async fn start_subcap_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mrtr-2026-subcap")
         .version("0.4.0")
         .tool(UrlGatedTool::default())
         .tool(SamplingGatedTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -325,7 +321,7 @@ async fn call_tool_with_caps(
 /// with modes that are not supported by the client" and "an empty
 /// capabilities object is equivalent to declaring support for form mode
 /// only" — a URL-mode request against `elicitation: {}` must be -32021.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn url_mode_elicitation_requires_the_url_subcapability() {
     let url = start_subcap_server().await;
 
@@ -348,7 +344,7 @@ async fn url_mode_elicitation_requires_the_url_subcapability() {
 
 /// Elicitation §Capabilities: form mode rides both the empty object and an
 /// explicit form declaration.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn form_mode_elicitation_passes_with_empty_capability_object() {
     let url = start_server().await;
     let (status, body) = call_gated_echo(
@@ -364,7 +360,7 @@ async fn form_mode_elicitation_passes_with_empty_capability_object() {
 /// Sampling §Tools in Sampling: "Servers MUST NOT send tool-enabled sampling
 /// requests to Clients that have not declared support for tool use via the
 /// sampling.tools capability."
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn tool_enabled_sampling_requires_the_tools_subcapability() {
     let url = start_subcap_server().await;
 
@@ -506,19 +502,16 @@ impl turul_mcp_server::McpPrompt for GatedPrompt {
 }
 
 async fn start_full_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mrtr-2026-full")
         .version("0.4.0")
         .tool(GatedEchoTool::default())
         .resource(GatedResource)
         .prompt(GatedPrompt)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -554,7 +547,7 @@ async fn post_mrtr(
     (status, body)
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mrtr_round_trip_on_resources_read() {
     let url = start_full_server().await;
     let caps = serde_json::json!({ "elicitation": {} });
@@ -594,7 +587,7 @@ async fn mrtr_round_trip_on_resources_read() {
     assert!(text.contains("content for 42"), "{body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn mrtr_round_trip_on_prompts_get() {
     let url = start_full_server().await;
     let caps = serde_json::json!({ "elicitation": {} });
@@ -632,7 +625,7 @@ async fn mrtr_round_trip_on_prompts_get() {
     assert!(text.contains("prompt for 42"), "{body}");
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn resources_read_capability_gate_applies() {
     let url = start_full_server().await;
     // No elicitation capability declared → -32021 at HTTP 400.
@@ -671,19 +664,16 @@ impl BrokenMrtrTool {
 /// "Servers MUST include at least one of inputRequests or requestState in
 /// every InputRequiredResult" — the neither-field case surfaces as a JSON-RPC
 /// error, never as a resultType:"input_required" result.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn input_required_with_neither_field_is_a_server_error() {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mrtr-neg-2026")
         .version("0.4.0")
         .tool(BrokenMrtrTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -766,20 +756,17 @@ impl turul_mcp_server::McpCompletion for EscapingCompleter {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn input_required_escaping_a_non_mrtr_method_is_an_error() {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mrtr-escape-2026")
         .version("0.4.0")
         .tool(GatedEchoTool::default())
         .completion_provider(EscapingCompleter)
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -867,18 +854,15 @@ impl PlainSamplerTool {
 }
 
 async fn start_caparm_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mrtr-2026-caparms")
         .version("0.4.0")
         .tool(RootsGatedTool::default())
         .tool(PlainSamplerTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -892,7 +876,7 @@ async fn start_caparm_server() -> String {
 
 /// The roots and sampling arms of the -32021 capability gate, both
 /// directions: undeclared → 400 -32021; declared → input_required.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn roots_and_sampling_capability_arms_are_gated() {
     let url = start_caparm_server().await;
 
@@ -969,17 +953,14 @@ impl AdaptiveCapabilityTool {
 }
 
 async fn start_adaptive_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let server = McpServer::builder()
         .name("mrtr-2026-adaptive")
         .version("0.4.0")
         .tool(AdaptiveCapabilityTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let probe = reqwest::Client::new();
     for _ in 0..50 {
@@ -1005,7 +986,7 @@ fn input_request_methods(body: &serde_json::Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_tool_sees_the_capabilities_the_client_declared() {
     let url = start_adaptive_server().await;
 

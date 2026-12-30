@@ -28,7 +28,7 @@ use std::sync::Arc;
 #[mcp_tool(name = "add", description = "Add two numbers")]
 async fn add(a: f64, b: f64) -> McpResult<f64> { Ok(a + b) }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mcp_server_config = McpServer::builder()
         .name("pluggable-transport-server")
@@ -37,13 +37,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .build()?;
 
     let http_server = HttpMcpServerBuilder::new()
-        .bind_address("127.0.0.1:8080".parse()?)
         .with_mcp_server(Arc::new(mcp_server_config))
         .build();
 
     println!("Server listening on http://127.0.0.1:8080");
-    http_server.run().await?;
-    Ok(())
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+    let mut running = turul_http::hyper::Server::builder()
+        .listener(listener)
+        .handler(http_server.handler())
+        .build()?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -52,16 +55,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```rust
 use turul_mcp_server::prelude::*;
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = McpServer::builder()
         .name("my-server")
         .version("1.0.0")
-        .bind_address("127.0.0.1:8080".parse()?)
         .build()?;
 
     // This automatically uses HTTP transport internally
-    server.run().await
+    let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }
 ```
 
@@ -132,7 +136,6 @@ use std::sync::Arc;
 // Advanced: Direct HTTP transport configuration
 // This is for custom scenarios where you need direct control over the transport layer
 let transport = HttpMcpServerBuilder::new()
-    .bind_address("127.0.0.1:3000".parse()?)
     .mcp_path("/mcp")
     .cors(true)
     .sse(true)
@@ -154,7 +157,6 @@ use std::sync::Arc;
 let storage = Arc::new(InMemorySessionStorage::new());
 
 let server = HttpMcpServerBuilder::with_storage(storage)
-    .bind_address("0.0.0.0:3000".parse()?)
     .session_expiry_minutes(30)
     .build();
 ```
@@ -381,10 +383,11 @@ Optional strict lifecycle gating can be configured:
 let server = McpServer::builder()
     .name("my-server")
     .version("1.0.0")
-    .bind_address("127.0.0.1:8080".parse()?)
     .build()?;
 
-server.run().await
+let listener = turul_rt::net::TcpListener::bind("127.0.0.1:8080".parse()?).await?;
+let mut running = server.serve(listener).await?;
+Err(running.failed().await.into())
 ```
 
 ## Error Handling
@@ -457,7 +460,6 @@ use turul_http_mcp_server::{HttpMcpServerBuilder, ServerConfig};
 #[tokio::test]
 async fn test_transport_layer() {
     let server = HttpMcpServerBuilder::new()
-        .bind_address("127.0.0.1:0".parse().unwrap()) // Random port
         .build();
     
     // Test server configuration
@@ -479,7 +481,6 @@ use turul_mcp_server::McpServer;
 let server = McpServer::builder()
     .name("My Server")
     .version("1.0.0")
-    .bind_address("127.0.0.1:3000".parse()?)
     .build()?;
 
 // Note: Server configuration complete - HTTP transport layer is included
@@ -496,7 +497,6 @@ use turul_mcp_session_storage::InMemorySessionStorage;
 
 // Build custom HTTP transport
 let transport = HttpMcpServerBuilder::new()
-    .bind_address("127.0.0.1:3000".parse()?)
     .session_expiry_minutes(60)
     .max_body_size(2 * 1024 * 1024)
     .build();

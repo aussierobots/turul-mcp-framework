@@ -791,13 +791,17 @@ async fn set_bearer_does_not_override_the_token_source() {
 }
 
 #[test]
-#[should_panic(expected = "with_oauth_client_credentials needs with_url()")]
 fn builder_refuses_credentials_with_a_caller_built_transport() {
     let transport = Box::new(HttpTransport::new("http://127.0.0.1:1/mcp").unwrap());
-    let _ = turul_mcp_client::McpClientBuilder::new()
+    let built = turul_mcp_client::McpClientBuilder::new()
         .with_transport(transport)
         .with_oauth_client_credentials(ClientCredentials::client_secret("https://as", "id", "s"))
         .build();
+    let error = built.err().expect("a configuration error").to_string();
+    assert!(
+        error.contains("with_oauth_client_credentials needs with_url()"),
+        "{error}"
+    );
 }
 
 #[tokio::test]

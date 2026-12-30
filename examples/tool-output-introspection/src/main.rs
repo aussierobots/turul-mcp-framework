@@ -130,7 +130,7 @@ impl TempConverter {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize tracing
     tracing_subscriber::fmt()
@@ -155,5 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Try calling tools/list to see detailed output schemas!");
     tracing::info!("Each field (result, message, converted_value, etc.) is listed with its type");
 
-    Ok(server.run().await?)
+    let listener = turul_rt::net::TcpListener::bind(([127, 0, 0, 1], 8000).into()).await?;
+    let mut running = server.serve(listener).await?;
+    Err(running.failed().await.into())
 }

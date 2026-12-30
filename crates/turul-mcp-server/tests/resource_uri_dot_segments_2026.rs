@@ -8,6 +8,8 @@
 //! static sibling, so only its own template pattern admits a URI.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use std::sync::Mutex;
@@ -59,7 +61,7 @@ async fn file(path: String) -> McpResult<Vec<ResourceContent>> {
 }
 
 async fn start(test_mode: bool) -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
     let builder = McpServer::builder();
     let builder = if test_mode {
         builder.test_mode()
@@ -74,12 +76,9 @@ async fn start(test_mode: bool) -> String {
         .resource_fn(entity)
         .resource_fn(file)
         .resource_fn(processed)
-        .listener(listener)
         .build()
         .expect("build");
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
     for _ in 0..50 {
@@ -171,13 +170,13 @@ async fn assert_refused(url: &str) {
 
 /// Sequential, so each server is probed on its own. `.test_mode()` removes
 /// the configurable policy, not this refusal.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn dot_segments_are_refused_before_the_handler() {
     assert_refused(&start(false).await).await;
     assert_refused(&start(true).await).await;
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn percent_encoded_octets_reach_a_simple_variable_decoded() {
     let url = start(false).await;
     for (uri, want) in [
@@ -201,7 +200,7 @@ async fn percent_encoded_octets_reach_a_simple_variable_decoded() {
     }
 }
 
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn a_reserved_variable_keeps_slashes() {
     let url = start(false).await;
     for (uri, want) in [

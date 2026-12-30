@@ -90,7 +90,7 @@ impl McpTool for RouteQueryTool {
     }
 }
 
-#[tokio::main]
+#[turul_rt::main(backend = "tokio")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -107,7 +107,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
              it into the Mcp-Param-Region request header.",
         )
         .tool(RouteQueryTool::new())
-        .bind_address("127.0.0.1:8644".parse()?)
         .build()?;
 
     let meta = r#""_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1.0"},"io.modelcontextprotocol/clientCapabilities":{}}"#;
@@ -119,6 +118,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("# Omit Mcp-Param-Region (value still in body) → 400 + -32020");
     tracing::info!("# Mismatched header value → 400 + -32020");
 
-    server.run().await?;
-    Ok(())
+    let mut running = server
+        .serve(turul_rt::net::TcpListener::bind("127.0.0.1:8644".parse()?).await?)
+        .await?;
+    Err(running.failed().await.into())
 }

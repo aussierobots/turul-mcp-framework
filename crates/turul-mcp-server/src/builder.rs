@@ -69,6 +69,14 @@ pub struct McpServerBuilder {
     #[cfg(feature = "ext-tasks")]
     ext_task_retention: Option<(turul_mcp_ext_tasks::RetentionPolicy, std::time::Duration)>,
 
+    /// How long `shutdown` lets requests and tasks finish.
+    #[cfg(feature = "protocol-2026-07-28")]
+    shutdown_grace: std::time::Duration,
+
+    /// The class each method and tool runs as.
+    #[cfg(feature = "protocol-2026-07-28")]
+    classes: crate::classes::Classes,
+
     /// Resource URIs served by the Skills extension. One URI serves one
     /// content: a later `.resource()` on one of these is refused.
     #[cfg(feature = "ext-skills")]
@@ -137,6 +145,7 @@ pub struct McpServerBuilder {
     bind_address: SocketAddr,
     /// Caller-bound socket the server serves on instead of binding.
     #[cfg(feature = "http")]
+    #[cfg(feature = "protocol-2025-11-25")]
     listener: Option<turul_http_mcp_server::PreboundListener>,
     #[cfg(feature = "http")]
     mcp_path: String,
@@ -312,6 +321,10 @@ impl McpServerBuilder {
             ext_task_tools: std::collections::HashMap::new(),
             #[cfg(feature = "ext-tasks")]
             ext_task_retention: None,
+            #[cfg(feature = "protocol-2026-07-28")]
+            shutdown_grace: std::time::Duration::from_secs(30),
+            #[cfg(feature = "protocol-2026-07-28")]
+            classes: crate::classes::Classes::default(),
             #[cfg(feature = "ext-skills")]
             ext_skill_uris: std::collections::HashSet::new(),
             #[cfg(feature = "protocol-2026-07-28")]
@@ -339,6 +352,7 @@ impl McpServerBuilder {
             #[cfg(feature = "http")]
             bind_address: "127.0.0.1:8000".parse().unwrap(),
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             listener: None,
             #[cfg(feature = "http")]
             mcp_path: "/mcp".to_string(),
@@ -590,6 +604,37 @@ impl McpServerBuilder {
             .handler(SkillsListHandler(Arc::clone(&runtime)))
             .handler(SkillsGetHandler(Arc::clone(&runtime)))
             .handler(DirectoryReadHandler(runtime))
+    }
+
+    /// Gives the named tool a class. `Cpu` is for a tool that computes for long between
+    /// awaits: a backend with compute workers runs it there, away from the workers that
+    /// serve requests. `User`, the default, is for every other tool. [`build`](Self::build)
+    /// refuses any other class, and a name no registered tool has.
+    ///
+    /// A tool that blocks its thread calls `spawn_blocking` itself: a class does not move
+    /// blocking work anywhere.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn tool_class(mut self, name: impl Into<String>, class: crate::TaskClass) -> Self {
+        self.classes.tools.insert(name.into(), class);
+        self
+    }
+
+    /// Gives every tool without a class of its own this one, `User` or `Cpu`.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn default_tool_class(mut self, class: crate::TaskClass) -> Self {
+        self.classes.default_tool = class;
+        self
+    }
+
+    /// How long [`shutdown`](crate::RunningMcpServer::shutdown) lets requests, notification
+    /// handlers and tasks finish before it cancels them. 30 s unless set.
+    ///
+    /// `shutdown` may take up to 10 s longer than this, which connections have to take the
+    /// answers to what was cancelled.
+    #[cfg(feature = "protocol-2026-07-28")]
+    pub fn shutdown_grace(mut self, grace: std::time::Duration) -> Self {
+        self.shutdown_grace = grace;
+        self
     }
 
     /// Runs the task retention sweep on a timer.
@@ -1381,7 +1426,15 @@ impl McpServerBuilder {
     }
 
     /// Registers a handler with the server.
+    #[cfg_attr(not(feature = "protocol-2026-07-28"), allow(unused_mut))]
     pub fn handler<H: McpHandler + 'static>(mut self, handler: H) -> Self {
+        #[cfg(feature = "protocol-2026-07-28")]
+        self.classes.application.extend(handler.supported_methods());
+        self.framework_handler(handler)
+    }
+
+    /// Registers a handler the framework provides.
+    fn framework_handler<H: McpHandler + 'static>(mut self, handler: H) -> Self {
         let handler_arc = Arc::new(handler);
         for method in handler_arc.supported_methods() {
             self.handlers.insert(method, handler_arc.clone());
@@ -1477,7 +1530,8 @@ impl McpServerBuilder {
         }
 
         // Register both handlers
-        self.handler(list_handler).handler(read_handler)
+        self.framework_handler(list_handler)
+            .framework_handler(read_handler)
     }
 
     /// Advertises an entry under `capabilities.experimental`.
@@ -1758,6 +1812,7 @@ impl McpServerBuilder {
         self
     }
 
+    #[cfg(feature = "protocol-2025-11-25")]
     /// Serves on a socket the caller has already bound, instead of
     /// binding `bind_address`. Sets `bind_address` to its local address. To
     /// start on a free port, bind `127.0.0.1:0` and pass that listener here;
@@ -1919,6 +1974,35 @@ impl McpServerBuilder {
         Some(format!("^{}$", result))
     }
 
+    /// Refuses a tool class that no tool can have, and a class for a tool that does not exist.
+    #[cfg(feature = "protocol-2026-07-28")]
+    fn check_classes(&self) -> Result<()> {
+        use crate::TaskClass;
+        let classes = self
+            .classes
+            .tools
+            .values()
+            .chain(std::iter::once(&self.classes.default_tool));
+        for class in classes {
+            if !matches!(class, TaskClass::User | TaskClass::Cpu) {
+                return Err(McpError::configuration(&format!(
+                    "a tool is User or Cpu, not {class:?}"
+                )));
+            }
+        }
+        if let Some(name) = self
+            .classes
+            .tools
+            .keys()
+            .find(|name| !self.tools.contains_key(*name))
+        {
+            return Err(McpError::configuration(&format!(
+                "tool_class names {name:?}, which no registered tool is called"
+            )));
+        }
+        Ok(())
+    }
+
     /// Builds the MCP server.
     ///
     /// # Errors
@@ -1930,6 +2014,8 @@ impl McpServerBuilder {
     /// `inputSchema` is invalid (2026-07-28 lane), or when the Server Card
     /// contradicts the server's own `server/discover` data.
     pub fn build(mut self) -> Result<McpServer> {
+        #[cfg(feature = "protocol-2026-07-28")]
+        self.check_classes()?;
         // Validate configuration
         if self.name.is_empty() {
             return Err(McpError::configuration("Server name cannot be empty"));
@@ -2264,42 +2350,11 @@ impl McpServerBuilder {
                     ))),
                 );
 
-                // The retention sweep runs only when configured.
-                if let Some((policy, interval)) = self.ext_task_retention.take() {
-                    // ONE configuration point: this also tells a backend that
-                    // can expire items itself (DynamoDB's `ttlEpoch`) what the
-                    // policy is, so native expiry and the sweep agree instead
-                    // of needing to be configured separately.
-                    runtime.store().configure_retention(&policy);
-                    let swept = Arc::clone(&runtime);
-                    tracing::info!(
-                        interval_secs = interval.as_secs(),
-                        ?policy,
-                        "ext-tasks retention sweep enabled"
-                    );
-                    tokio::spawn(async move {
-                        let mut ticker = tokio::time::interval(interval);
-                        // The first tick fires immediately; skip it so startup
-                        // is not a sweep.
-                        ticker.tick().await;
-                        loop {
-                            ticker.tick().await;
-                            match swept.store().sweep(chrono::Utc::now(), &policy).await {
-                                Ok(report) => {
-                                    if !report.failed.is_empty() || !report.deleted.is_empty() {
-                                        tracing::info!(
-                                            failed = report.failed.len(),
-                                            deleted = report.deleted.len(),
-                                            "ext-tasks retention sweep"
-                                        );
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!(error = %e, "ext-tasks retention sweep failed")
-                                }
-                            }
-                        }
-                    });
+                // ONE configuration point: this also tells a backend that can expire items
+                // itself (DynamoDB's `ttlEpoch`) what the policy is, so native expiry and the
+                // sweep agree instead of needing to be configured separately.
+                if let Some((policy, _)) = &self.ext_task_retention {
+                    runtime.store().configure_retention(policy);
                 }
                 self.capabilities
                     .extensions
@@ -2322,7 +2377,7 @@ impl McpServerBuilder {
         }
 
         // Create server
-        Ok(McpServer::new(
+        let server = McpServer::new(
             implementation,
             self.capabilities,
             self.tools,
@@ -2336,6 +2391,8 @@ impl McpServerBuilder {
             #[cfg(feature = "ext-tasks")]
             ext_tasks_runtime,
             #[cfg(feature = "ext-tasks")]
+            self.ext_task_retention,
+            #[cfg(feature = "ext-tasks")]
             Arc::new(self.ext_task_tools),
             self.strict_lifecycle,
             self.middleware_stack,
@@ -2348,6 +2405,7 @@ impl McpServerBuilder {
             #[cfg(feature = "http")]
             self.bind_address,
             #[cfg(feature = "http")]
+            #[cfg(feature = "protocol-2025-11-25")]
             self.listener,
             #[cfg(feature = "http")]
             self.mcp_path,
@@ -2359,7 +2417,12 @@ impl McpServerBuilder {
             self.allow_unauthenticated_ping,
             #[cfg(feature = "http")]
             self.origin_policy,
-        ))
+        );
+        #[cfg(feature = "protocol-2026-07-28")]
+        let server = server
+            .with_shutdown_grace(self.shutdown_grace)
+            .with_classes(self.classes);
+        Ok(server)
     }
 }
 

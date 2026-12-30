@@ -10,6 +10,8 @@
 //! Built only under the 2026 feature; compiles to nothing under 2025-11-25.
 #![cfg(feature = "protocol-2026-07-28")]
 
+mod support;
+
 mod common;
 
 use turul_mcp_derive::McpTool;
@@ -29,19 +31,16 @@ impl EchoTool {
 }
 
 async fn start_server() -> String {
-    let (listener, port) = common::bind_ephemeral();
+    let (listener, port) = common::bind().await;
 
     let server = McpServer::builder()
         .name("notifications-2026-test")
         .version("0.4.0")
         .tool(EchoTool::default())
-        .listener(listener)
         .build()
         .expect("build 2026 server");
 
-    tokio::spawn(async move {
-        server.run().await.ok();
-    });
+    common::serve(server, listener).await;
 
     let url = format!("http://127.0.0.1:{port}/mcp");
     let client = reqwest::Client::new();
@@ -78,7 +77,7 @@ async fn post_notification(
 /// `notifications/progress` is no longer a `ClientNotification` member on
 /// 2026-07-28 — the dispatch table has no entry for it, but the POST
 /// still gets 202 per the notification-acknowledgment contract.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn inbound_progress_notification_still_gets_202_with_no_dispatch_entry() {
     let url = start_server().await;
     let resp = post_notification(
@@ -97,7 +96,7 @@ async fn inbound_progress_notification_still_gets_202_with_no_dispatch_entry() {
 
 /// `notifications/message` was never a `ClientNotification` member on any
 /// pin — same contract: 202 with no dispatch entry.
-#[tokio::test]
+#[turul_rt::test(runtime = crate::support::Runtime, worker_threads = 2)]
 async fn inbound_message_notification_still_gets_202_with_no_dispatch_entry() {
     let url = start_server().await;
     let resp = post_notification(
