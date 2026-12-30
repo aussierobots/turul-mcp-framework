@@ -20,15 +20,22 @@ change of runtime or HTTP stack can be compared with what came before.
 - Each operation has two rates, at which the server uses about 40% and 70% of
   its four processors. `calibrate` finds them once. A comparison reuses the same
   rates file.
-- Each run has a fresh server, 2 s of warm-up and 8 s measured. There are 10
-  runs, each starting at a different case.
+- Each run has a fresh server, 4 s of warm-up and 8 s measured. There are 10
+  runs, each starting at a different case. `CASES=screen` measures a shorter set
+  at the higher rate, for 3 runs of each server in turn.
+- `tools-call-io` calls `echo` on a second server, which runs beside the load on
+  Tokio. `tools-call-compute` computes for about a millisecond without yielding;
+  `BENCH_TUNED=1` runs it under `block_in_place` on Tokio and on compute workers
+  on native.
 - Latency counts from when a request was due, so a stall is not hidden. For a
   streamed reply it is the time to the last event.
 - `cancel` is the time from closing a response stream until the handler is
   dropped. `listen` is the time from sending a notification until each of 64
   listeners reads it. `client-call` is `turul-mcp-client` calling a tool, and
   its processor time is the client's.
-- A run fails on any error, a wrong reply, or less than 99% of its rate.
+- A run fails on any error, a wrong first or last reply, bytes that are not the
+  replies' length, or less than 99% of its rate. `run.py check` checks every reply
+  at a low rate, once for a build; its file is kept with the rows.
 
 ## Run it
 
@@ -37,6 +44,7 @@ Needs `oha`, `taskset` and Python 3.11.
 ```bash
 cargo build --release -p turul-mcp-bench
 bins=${CARGO_TARGET_DIR:-target}/release
+benchmarks/run.py check "$bins" check.json           # once per build
 benchmarks/run.py calibrate "$bins" rates.json       # once per machine
 benchmarks/run.py measure "$bins" rates.json out.tsv
 benchmarks/run.py summary out.tsv

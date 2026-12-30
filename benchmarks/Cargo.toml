@@ -8,6 +8,8 @@ publish = false
 
 [dependencies]
 turul-rt = { workspace = true, features = ["native", "tokio"] }
+turul-rt-native.workspace = true
+turul-http = { workspace = true, features = ["hyper"] }
 turul-mcp-server = { workspace = true, features = ["ext-tasks"] }
 turul-http-mcp-server.workspace = true
 turul-mcp-client.workspace = true

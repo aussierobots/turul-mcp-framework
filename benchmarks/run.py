@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Measures the benchmark server and client. README.md has the method.
 
+run.py check     BIN_DIR CHECK.json           check every reply of each operation
 run.py calibrate BIN_DIR RATES.json           find the two rates of each operation
 run.py measure   BIN_DIR RATES.json OUT.tsv   run every case RUNS times
 run.py summary   OUT.tsv                      print the medians as a table
 
-Environment: RUNS (10), WARM_S (2), MEASURE_S (8), SERVER_CPUS (0-3), LOAD_CPUS (6-11,18-23).
+Environment: CASES (screen for the screening cases), BENCH_BACKEND, BENCH_TUNED, RUNS (10), WARM_S (4), MEASURE_S (8), SERVER_CPUS (0-3), LOAD_CPUS (6-11,18-23).
 """
 
 import contextlib
@@ -24,18 +25,22 @@ import time
 import urllib.request
 
 RUNS = int(os.environ.get("RUNS", "10"))
-WARM_S = float(os.environ.get("WARM_S", "2"))
+WARM_S = float(os.environ.get("WARM_S", "4"))
 MEASURE_S = float(os.environ.get("MEASURE_S", "8"))
 SERVER_CPUS = os.environ.get("SERVER_CPUS", "0-3")
 LOAD_CPUS = os.environ.get("LOAD_CPUS", "6-11,18-23")
 WORKERS = 4
 CONNECTIONS = 64
+# The cases of a screen; `CASES=screen` measures these at the higher rate only.
+SCREEN = ["tools-call", "tools-call-stream", "resources-read", "tasks-get", "tools-call-io",
+          "tools-call-compute", "cancel", "listen"]
 PROBE_CONNECTIONS, PROBE_RATE = 4, 500
 SHARES = {"40": 0.40, "70": 0.70}
 CLIENT_RATES = [2000, 8000]
 TICK_US = 1_000_000 / os.sysconf("SC_CLK_TCK")
 PROGRESS_EVENTS = 16
-COLUMNS = ["case", "load", "run", "count", "rate", "achieved_per_s", "p50_us", "p99_us",
+CHECKED = 200
+COLUMNS = ["case", "load", "run", "offered", "count", "rate", "achieved_per_s", "p50_us", "p99_us",
            "cpu_us_per_op", "server_cpus_used", "probe_p50_us", "probe_p99_us"]
 
 EXT = "io.modelcontextprotocol/tasks"
@@ -59,8 +64,13 @@ def text_is(wanted):
 
 OPERATIONS = {
     "discover": (body("server/discover", {}), None, lambda r: "capabilities" in r["result"]),
-    "tools-list": (body("tools/list", {}), None, lambda r: len(r["result"]["tools"]) == 6),
+    "tools-list": (body("tools/list", {}), None, lambda r: len(r["result"]["tools"]) == 8),
     "tools-call": (body("tools/call", {"name": "echo", "arguments": {"text": "hi"}}), "echo", text_is("hi")),
+    "tools-call-io": (body("tools/call", {"name": "fetch", "arguments": {"text": "hi"}}), "fetch", text_is("hi")),
+    "tools-call-compute": (body("tools/call", {"name": "compute", "arguments": {}}), "compute",
+                           text_is("computed")),
+    # Its request names the task, so `load` makes it.
+    "tasks-get": (None, None, None),
     "tools-call-stream": (
         body("tools/call", {"name": "stream", "arguments": {}}, meta={"progressToken": "p"}),
         "stream", text_is("done")),
@@ -114,9 +124,9 @@ def cpu_us(pid):
 
 
 @contextlib.contextmanager
-def server(bins):
-    env = {**os.environ, "TOKIO_WORKER_THREADS": str(WORKERS)}
-    process = subprocess.Popen(["taskset", "-c", SERVER_CPUS, str(bins / "bench-server")],
+def server(bins, cpus=SERVER_CPUS, extra=None):
+    env = {**os.environ, "TOKIO_WORKER_THREADS": str(WORKERS), **(extra or {})}
+    process = subprocess.Popen(["taskset", "-c", cpus, str(bins / "bench-server")],
                                stdout=subprocess.PIPE, text=True, env=env)
     try:
         address = process.stdout.readline().removeprefix("listening ").strip()
@@ -143,22 +153,42 @@ def finish(process, rate, seconds, what):
         sys.exit(f"{what}: errors: {out['errorDistribution']} {out['statusCodeDistribution']}")
     count = out["statusCodeDistribution"]["200"]
     return {"count": count, "achieved_per_s": count / max(seconds, out["summary"]["total"]),
-            "size": out["summary"]["sizePerRequest"],
+            "size": out["summary"]["sizePerRequest"], "bytes": out["summary"]["totalData"],
             "p50_us": out["latencyPercentiles"]["p50"] * 1e6,
             "p99_us": out["latencyPercentiles"]["p99"] * 1e6}
 
 
+@contextlib.contextmanager
+def measured(bins, operation):
+    """The server under test. For `tools-call-io` it has a peer beside the load, on Tokio
+    whatever the server under test runs on."""
+    if operation != "tools-call-io":
+        with server(bins) as found:
+            yield found
+        return
+    with server(bins, LOAD_CPUS, {"BENCH_BACKEND": "tokio"}) as (peer, _):
+        with server(bins, extra={"BENCH_PEER": peer}) as found:
+            yield found
+
+
+def make_task_probe(url):
+    """Makes a task, waits for it, and makes `tasks-get` ask for it."""
+    job, _ = send(url, OPERATIONS["task-create"][0], "job")
+    task = job[-1]["result"]["taskId"]
+    probe = body("tasks/get", {"taskId": task}, ext=True)
+    time.sleep(0.05)
+    if send(url, probe, task)[0][-1]["result"]["status"] != "completed":
+        sys.exit("the probe's task did not complete")
+    OPERATIONS["tasks-get"] = (probe, task, lambda r: r["result"]["status"] == "completed")
+    return probe, task
+
+
 def load(bins, operation, rate, warm, seconds, searching=False):
     """A fresh server, a warm-up, then the operation and the status probe side by side."""
-    request, name, _ = OPERATIONS[operation]
-    with server(bins) as (url, pid):
+    with measured(bins, operation) as (url, pid):
+        probe, task = make_task_probe(url)
+        request, name, _ = OPERATIONS[operation]
         length = checked(url, operation)
-        job, _ = send(url, OPERATIONS["task-create"][0], "job")
-        task = job[-1]["result"]["taskId"]
-        probe = body("tasks/get", {"taskId": task}, ext=True)
-        time.sleep(0.05)
-        if send(url, probe, task)[0][-1]["result"]["status"] != "completed":
-            sys.exit("the probe's task did not complete")
         oha(url, request, name, CONNECTIONS, rate, warm).communicate()
         before, began = cpu_us(pid), time.monotonic()
         main = oha(url, request, name, CONNECTIONS, rate, seconds)
@@ -169,9 +199,13 @@ def load(bins, operation, rate, warm, seconds, searching=False):
         last = checked(url, operation)
     # oha counts any 200 as a success, so a reply of another length is caught here. The ids of
     # stream events gain digits as the server runs, so the length may grow from the first to the last.
-    if not length - 1 <= row["size"] <= last + 1:
+    # Where every reply has one length, the bytes received are exactly that many replies.
+    if length == last and operation != "tools-call-stream":
+        if row["bytes"] != row["count"] * length:
+            sys.exit(f"{operation}: {row['bytes']} bytes, not {row['count']} replies of {length}")
+    elif not length - 1 <= row["size"] <= last + 1:
         sys.exit(f"{operation}: {row['size']} bytes a reply, not {length} to {last}")
-    row |= {"cpu_us_per_op": used / (row["count"] + probed["count"]), "server_cpus_used": used / elapsed / 1e6,
+    row |= {"offered": rate * seconds, "cpu_us_per_op": used / (row["count"] + probed["count"]), "server_cpus_used": used / elapsed / 1e6,
             "probe_p50_us": probed["p50_us"], "probe_p99_us": probed["p99_us"]}
     for what, got, wanted in [(operation, row, rate), ("probe", probed, PROBE_RATE)]:
         if not searching and got["achieved_per_s"] < 0.99 * wanted:
@@ -183,9 +217,25 @@ def load(bins, operation, rate, warm, seconds, searching=False):
     return row
 
 
+def check(bins, out):
+    """Checks every reply of each operation at a low rate, once for a build and not timed."""
+    checked_replies = {}
+    for operation in OPERATIONS:
+        with measured(bins, operation) as (url, _):
+            if operation == "tasks-get":
+                make_task_probe(url)
+            for _ in range(CHECKED):
+                checked(url, operation)
+        checked_replies[operation] = CHECKED
+    result = {"environment": environment(bins), "replies_checked": checked_replies}
+    pathlib.Path(out).write_text(json.dumps(result, indent=2) + "\n")
+
+
 def calibrate(bins, rates_file):
     rates = {}
     for operation in OPERATIONS:
+        if os.environ.get("CASES") == "screen" and operation not in SCREEN:
+            continue
         rate = 2000
         found = {}
         for label, share in SHARES.items():
@@ -218,7 +268,7 @@ def environment(bins):
         "rustc": run("rustc", "--version"), "oha": run("oha", "--version"), "kernel": platform.release(),
         "processor": re.search(r"model name\s*: (.*)", pathlib.Path("/proc/cpuinfo").read_text())[1],
         "governor": governor.read_text().strip() if governor.exists() else "unknown",
-        "backend": os.environ.get("BENCH_BACKEND", "tokio"),
+        "backend": os.environ.get("BENCH_BACKEND", "tokio"), "tuned": os.environ.get("BENCH_TUNED") == "1",
         "server_cpus": SERVER_CPUS, "load_cpus": LOAD_CPUS, "server_workers": WORKERS,
         "warm_s": WARM_S, "measure_s": MEASURE_S, "runs": RUNS, "load_average_before": os.getloadavg(),
         "sha256": {b: hashlib.sha256((bins / b).read_bytes()).hexdigest() for b in ["bench-server", "bench-load"]},
@@ -229,6 +279,8 @@ def measure(bins, rates_file, out):
     rates = json.loads(pathlib.Path(rates_file).read_text())
     cases = [(op, label, rate) for op, found in rates.items() for label, rate in found.items()]
     cases += [("client-call", str(rate), rate) for rate in CLIENT_RATES] + [("cancel", "", 0), ("listen", "", 0)]
+    if os.environ.get("CASES") == "screen":
+        cases = [c for c in cases if c[0] in SCREEN and c[1] != "40"]
     env = environment(bins)
     with open(out, "w", newline="") as file:
         rows = csv.DictWriter(file, COLUMNS, delimiter="\t", lineterminator="\n", extrasaction="ignore")
@@ -282,6 +334,8 @@ def summary(out):
 
 if __name__ == "__main__":
     match sys.argv[1:]:
+        case ["check", bins, out]:
+            check(pathlib.Path(bins), out)
         case ["calibrate", bins, rates]:
             calibrate(pathlib.Path(bins), rates)
         case ["measure", bins, rates, out]:
