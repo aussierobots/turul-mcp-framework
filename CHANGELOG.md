@@ -107,8 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The rate limiter filed each request under its session id, so memory grew by
   about 200 bytes per read, without authentication being needed.
 - **`McpError::JsonRpcError` with a code outside -32099..-32000 no longer panics**
-  (2026-07-28). The server answered HTTP 500 where it should have sent the error.
-  The frozen 2025-11-25 protocol crate is unchanged.
+  (2026-07-28 and 2025-11-25). The server answered HTTP 500 where it should have
+  sent the error. The 2025-11-25 protocol crate takes this one change.
 
 ## [0.4.43] - 2026-12-29
 
