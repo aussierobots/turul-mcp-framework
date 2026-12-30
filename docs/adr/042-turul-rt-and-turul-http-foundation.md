@@ -419,3 +419,5 @@ Tokio baselines are recorded before step 1. Rollback is reverting the pull reque
   dropped.
 - **2026-12-30**: turul-http leaves `request_timeout` off by default. `serve` already set none;
   a builder's `http_config` that starts from turul-http's default now has none too.
+- **2026-12-30**: native workers steal half a queue by default with the pinned turul-rt,
+  which closes the streamed-call shortfall measured on 2026-12-29.
