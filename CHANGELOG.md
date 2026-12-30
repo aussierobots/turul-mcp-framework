@@ -102,6 +102,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   receives. All three are also reachable through the `turul-mcp-json-rpc-server`
   shim. A `typed` function cannot be registered on `McpServerBuilder`, whose
   handlers are the framework's own `McpHandler`.
+  The shim's `prelude` also gains `ToJsonRpcError`, `JsonRpcErrorObject` and, with
+  `streams`, `JsonRpcFrame`, `StreamingJsonRpcDispatcher` and
+  `StreamingJsonRpcHandler`. The shim already exposed these five by other paths.
 
 ### Fixed
 
