@@ -623,7 +623,11 @@ impl McpError {
                 code,
                 message,
                 data,
-            } => JsonRpcErrorObject::server_error(*code, message, data.clone()),
+            } => JsonRpcErrorObject {
+                code: *code,
+                message: message.clone(),
+                data: data.clone(),
+            },
         }
     }
 
@@ -820,6 +824,26 @@ mod sep_2577_marker_tripwire {
                     "{item} must carry a #[deprecated] marker (SEP-2577)"
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod preserved_error_tests {
+    use super::McpError;
+
+    #[test]
+    fn a_preserved_error_keeps_any_code() {
+        for code in [-32700, -32602, -32603, -32020, -32000, 1001] {
+            let object = McpError::JsonRpcError {
+                code,
+                message: "kept".to_string(),
+                data: Some(serde_json::json!({ "why": 1 })),
+            }
+            .to_error_object();
+            assert_eq!(object.code, code);
+            assert_eq!(object.message, "kept");
+            assert_eq!(object.data, Some(serde_json::json!({ "why": 1 })));
         }
     }
 }

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **`McpError::JsonRpcError` with a code outside -32099..-32000 no longer panics**
+  (2026-07-28 and 2025-11-25). The server answered HTTP 500 where it should have
+  sent the error. The 2025-11-25 protocol crate takes this one change.
+
 ## [0.4.43] - 2026-12-29
 
 `turul-http-mcp-server` 0.4.18 → 0.4.19. `turul-mcp-oauth` 0.4.10 → 0.4.11,
